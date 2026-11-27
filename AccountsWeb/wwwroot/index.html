@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts · Bank Ledger</title>
+<style>
+  :root{
+    --ink:#1c2434; --ink-2:#4a5468; --muted:#8a8f9c;
+    --paper:#f7f4ee; --card:#fffdf9; --line:#e6e0d4;
+    --gold:#a8823a; --gold-soft:#f3ead7;
+    --green:#2f6b4f; --green-soft:#e5f0ea;
+    --red:#9b3b3b; --red-soft:#f6e6e4;
+    --serif:"Cormorant Garamond","Iowan Old Style","Palatino Linotype",Georgia,serif;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans)}
+  header{background:var(--ink);color:#f3efe6;padding:22px 40px;display:flex;align-items:baseline;gap:40px}
+  header h1{font:600 28px var(--serif);margin:0;letter-spacing:.5px}
+  header h1 span{color:var(--gold)}
+  nav{display:flex;gap:6px}
+  nav button{background:none;border:0;color:#b9bccb;font:500 13px var(--sans);letter-spacing:1.2px;
+    text-transform:uppercase;padding:6px 12px;cursor:pointer;border-bottom:2px solid transparent}
+  nav button.active{color:#fff;border-color:var(--gold)}
+  main{max-width:1240px;margin:0 auto;padding:36px 40px 80px}
+  h2{font:600 26px var(--serif);margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 24px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:24px;margin-bottom:24px;
+    box-shadow:0 1px 2px rgba(28,36,52,.04)}
+  .card h3{font:600 19px var(--serif);margin:0 0 16px}
+  .row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+  label{display:flex;flex-direction:column;gap:6px;font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--ink-2)}
+  input[type=text]{border:1px solid var(--line);background:#fff;border-radius:4px;padding:10px 12px;font:14px var(--sans);
+    min-width:240px;color:var(--ink)}
+  input:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-soft)}
+  .btn{background:var(--ink);color:#fff;border:0;border-radius:4px;padding:11px 22px;font:500 13px var(--sans);
+    letter-spacing:.6px;cursor:pointer}
+  .btn:hover{background:#2b3650}
+  .btn.gold{background:var(--gold)} .btn.gold:hover{background:#94712f}
+  .btn.ghost{background:none;color:var(--ink-2);border:1px solid var(--line)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font:600 11px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--muted);
+    padding:10px 12px;border-bottom:1px solid var(--line);background:#fbf8f2;position:sticky;top:0}
+  td{padding:9px 12px;border-bottom:1px solid #f0ebe1;vertical-align:top}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td.desc{max-width:420px;word-break:break-word;color:var(--ink-2)}
+  tr.dup td{color:#b4b4b4;text-decoration:line-through;text-decoration-color:#d8d1c3}
+  tr.bal td{background:#fbf8f2;font-style:italic}
+  .cr{color:var(--green)} .dr{color:var(--red)}
+  .pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;letter-spacing:.5px;font-weight:600}
+  .pill.new{background:var(--green-soft);color:var(--green)}
+  .pill.dup{background:#eeeae2;color:var(--muted)}
+  .pill.warn{background:var(--red-soft);color:var(--red)}
+  .pill.ok{background:var(--gold-soft);color:var(--gold)}
+  .drop{border:1.5px dashed #cfc5b0;border-radius:6px;padding:36px;text-align:center;background:#fcfaf5;cursor:pointer;transition:.2s}
+  .drop.over{border-color:var(--gold);background:var(--gold-soft)}
+  .drop strong{font:600 18px var(--serif);display:block;margin-bottom:4px}
+  .summary{display:flex;gap:16px;margin:0 0 20px;flex-wrap:wrap}
+  .stat{flex:1;min-width:160px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px 18px}
+  .stat .k{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+  .stat .v{font:600 24px var(--serif);margin-top:2px}
+  .acct-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap}
+  .acct-head h3{margin:0}
+  .acct-head .meta{color:var(--muted);font-size:13px}
+  .scroll{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:4px}
+  .bar{position:sticky;bottom:0;background:var(--ink);color:#f3efe6;padding:16px 24px;border-radius:6px;
+    display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:8px}
+  .bar label{color:#d6d2c6;flex-direction:row;align-items:center;text-transform:none;letter-spacing:0;font-size:13px}
+  .msg{padding:12px 16px;border-radius:4px;margin-bottom:16px;font-size:13px}
+  .msg.ok{background:var(--green-soft);color:var(--green)} .msg.err{background:var(--red-soft);color:var(--red)}
+  .hidden{display:none}
+  main.wide{max-width:none;padding:24px 20px 60px}
+  main.wide td.desc{max-width:none}
+  main.wide .card{padding:18px}
+  #report table{border:1px solid var(--line)}
+  #report td,#report th{border:1px solid #ebe5d9}
+  #report tr.refhead td{background:var(--gold-soft);color:var(--ink);font-weight:600;border-top:2px solid #d9cdb3}
+  #report tr.refsub td{background:#f4efe4;font-weight:600;color:var(--ink-2)}
+  #report tbody tr:hover{background:var(--gold-soft)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Accounts <span>·</span> Ledger</h1>
+  <nav>
+    <button data-tab="banks" class="active">Bank Master</button>
+    <button data-tab="upload">Upload Statement</button>
+    <button data-tab="report">Report</button>
+  </nav>
+</header>
+
+<main>
+  <!-- BANKS -->
+  <section id="tab-banks">
+    <h2>Bank Master</h2>
+    <p class="sub">Accounts registered for statement import.</p>
+    <div id="bankMsg"></div>
+    <div class="card">
+      <h3>Add a bank account</h3>
+      <form id="bankForm" class="row">
+        <label>Bank name <input type="text" name="bankName" value="HDFC" required></label>
+        <label>Account number <input type="text" name="accountNo" placeholder="00670340001633" required pattern="\d+"></label>
+        <button class="btn gold" type="submit">Add account</button>
+      </form>
+    </div>
+    <div class="card">
+      <h3>Registered accounts</h3>
+      <table>
+        <thead><tr><th>ID</th><th>Bank</th><th>Account No.</th></tr></thead>
+        <tbody id="bankRows"><tr><td colspan="3">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- UPLOAD -->
+  <section id="tab-upload" class="hidden">
+    <h2>Upload HDFC Statement</h2>
+    <p class="sub">Choose a consolidated statement CSV. Nothing is saved until you review it and click Import.</p>
+    <div id="upMsg"></div>
+    <div class="card">
+      <div id="drop" class="drop">
+        <strong>Drop the CSV here</strong>
+        <span style="color:var(--muted)">or click to choose a file</span>
+        <input id="file" type="file" accept=".csv" class="hidden">
+      </div>
+    </div>
+    <div id="preview"></div>
+  </section>
+
+  <!-- REPORT -->
+  <section id="tab-report" class="hidden">
+    <h2>Account Reference Report</h2>
+    <p class="sub">For each bank account: every entry, across all statements, whose description contains that account's last four digits.</p>
+    <div class="row" style="margin-bottom:20px;align-items:center">
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        <input type="checkbox" id="exactOnly"> Hide chance matches (digits only inside a reference number)</label>
+      <button class="btn ghost" onclick="window.print()">Print</button>
+    </div>
+    <div id="report"></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = v => v == null ? '' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const msg = (el, text, ok) => { $(el).innerHTML = text ? `<div class="msg ${ok?'ok':'err'}">${esc(text)}</div>` : ''; };
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
+  $('#tab-banks').classList.toggle('hidden', b.dataset.tab !== 'banks');
+  $('#tab-upload').classList.toggle('hidden', b.dataset.tab !== 'upload');
+  $('#tab-report').classList.toggle('hidden', b.dataset.tab !== 'report');
+  document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'report');
+  if (b.dataset.tab === 'banks') loadBanks();
+  if (b.dataset.tab === 'report') loadReport();
+});
+
+// ---- Report ----
+let reportData = [];
+async function loadReport(){
+  $('#report').innerHTML = '<div class="card">Loading…</div>';
+  reportData = await (await fetch('/api/report/last4')).json();
+  renderReport();
+}
+$('#exactOnly').onchange = renderReport;
+// Bank -> Reference No groups, in order of first appearance
+function refGroups(rows){
+  const m = new Map();
+  rows.forEach(t => { const k = t.referenceNo || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+  return [...m.entries()];
+}
+function renderReport(){
+  const exact = $('#exactOnly').checked;
+  // Keep only references that appear more than once within the bank
+  const multi = rows => refGroups(rows).filter(([, rs]) => rs.length > 1).flatMap(([, rs]) => rs);
+  const groups = reportData.map(g => ({...g, rows: multi(g.rows.filter(t => !exact || t.exact))})).filter(g => g.rows.length);
+  $('#report').innerHTML = groups.length ? groups.map(g => {
+    const cr = g.rows.reduce((s,t)=>s+(t.credit||0),0), dr = g.rows.reduce((s,t)=>s+Math.abs(t.debit||0),0);
+    const last4 = g.accountNo.slice(-4);
+    const hl = s => esc(s).split(last4).join(`<mark style="background:var(--gold-soft);color:var(--gold);font-weight:600">${last4}</mark>`);
+    return `<div class="card"><div class="acct-head">
+      <div><h3>${esc(g.bankName)} · A/c ${esc(g.accountNo)}</h3><div class="meta">Matching on “${last4}”</div></div>
+      <div><span class="pill ok">${g.rows.length} entries</span>        <span class="pill new">Cr ₹ ${fmt(cr)}</span> <span class="pill warn">Dr ₹ ${fmt(dr)}</span></div></div>
+      <div class="scroll" style="max-height:none"><table><thead><tr><th>Statement A/c</th><th>Book date</th><th>Reference</th><th>Branch</th><th>Description</th>
+        <th class="num">Balance</th><th class="num">Credit</th><th class="num">Debit</th></tr></thead><tbody>
+      ${refGroups(g.rows).map(([ref, rs]) => {
+        const rc = rs.reduce((s,t)=>s+(t.credit||0),0), rd = rs.reduce((s,t)=>s+Math.abs(t.debit||0),0);
+        return rs.map(t=>`<tr style="${t.exact?'':'background:#fdf3f1'}" title="${t.exact?'':'Chance match: digits only inside a reference number'}">
+        <td style="white-space:nowrap">${esc(t.stmtAccount)}</td><td style="white-space:nowrap">${t.bookDate}</td>
+        <td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td><td class="desc">${hl(t.description)}</td>
+        <td class="num">${fmt(t.ledgerBalance)}</td><td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td></tr>`).join(''); }).join('')}
+      </tbody><tfoot><tr style="background:var(--ink);color:#fff;font-weight:600">
+        <td colspan="6" style="border:0">Total · ${g.rows.length} entries · Net ₹ ${fmt(cr-dr)}</td>
+        <td class="num" style="border:0">${fmt(cr)}</td><td class="num" style="border:0">${fmt(-dr)}</td></tr></tfoot></table></div></div>`; }).join('')
+    : '<div class="card">No matching entries.</div>';
+}
+
+// ---- Banks ----
+async function loadBanks(){
+  const list = await (await fetch('/api/banks')).json();
+  $('#bankRows').innerHTML = list.length ? list.map(b => `<tr>
+    <td>${b.bankId}</td><td>${esc(b.bankName)}</td><td>${esc(b.accountNo)}</td></tr>`).join('')
+    : '<tr><td colspan="3">No accounts yet.</td></tr>';
+}
+$('#bankForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const r = await fetch('/api/banks',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({bankName:f.get('bankName'),accountNo:f.get('accountNo')})});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ msg('#bankMsg',`Account ${f.get('accountNo')} added.`,true); e.target.accountNo.value=''; loadBanks(); }
+  else msg('#bankMsg', d.error || 'Could not add account.');
+};
+
+// ---- Upload & preview ----
+let current = null;
+const drop = $('#drop'), fileInput = $('#file');
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+fileInput.onchange = () => fileInput.files[0] && upload(fileInput.files[0]);
+
+async function upload(file){
+  msg('#upMsg',''); $('#preview').innerHTML = '<div class="card">Reading statement…</div>';
+  const fd = new FormData(); fd.append('file', file);
+  const r = await fetch('/api/preview',{method:'POST',body:fd});
+  const d = await r.json().catch(()=>({}));
+  fileInput.value = '';
+  if (!r.ok){ $('#preview').innerHTML=''; return msg('#upMsg', d.error || d.detail || 'Could not read file.'); }
+  current = d; render();
+}
+
+function render(){
+  const accts = current.accounts;
+  let total=0,newRows=0,dups=0,cr=0,dr=0,unknown=0;
+  accts.forEach(a => { if(!a.bankId) unknown++; a.rows.forEach(t => { total++;
+    if (t.duplicate) dups++; else { newRows++; cr += t.credit||0; dr += Math.abs(t.debit||0); } }); });
+
+  const isBal = t => /^(Opening|Closing) Balance$/i.test(t.description||'');
+  let html = `<div class="summary">
+    <div class="stat"><div class="k">File</div><div class="v" style="font-size:16px">${esc(current.fileName)}</div></div>
+    <div class="stat"><div class="k">Accounts</div><div class="v">${accts.length}</div></div>
+    <div class="stat"><div class="k">New rows</div><div class="v cr">${newRows}</div></div>
+    <div class="stat"><div class="k">Already imported</div><div class="v" style="color:var(--muted)">${dups}</div></div>
+    <div class="stat"><div class="k">New credits</div><div class="v cr">₹ ${fmt(cr)}</div></div>
+    <div class="stat"><div class="k">New debits</div><div class="v dr">₹ ${fmt(dr)}</div></div>
+  </div>`;
+
+  accts.forEach(a => {
+    const n = a.rows.filter(t=>!t.duplicate).length;
+    html += `<div class="card"><div class="acct-head">
+      <div><h3>A/c ${esc(a.accountNo)}</h3>
+      <div class="meta">${a.bankId ? esc(a.bankName)+' · Bank ID '+a.bankId : 'Not in Bank Master'}</div></div>
+      <div>${a.bankId ? '<span class="pill ok">Registered</span>' : '<span class="pill warn">New account</span>'}
+        <span class="pill new">${n} new</span> <span class="pill dup">${a.rows.length-n} existing</span></div></div>
+      <div class="scroll"><table><thead><tr><th>Book date</th><th>Description</th><th class="num">Credit</th>
+        <th class="num">Debit</th><th class="num">Balance</th><th>Reference</th><th>Branch</th><th>Status</th></tr></thead><tbody>
+      ${a.rows.map(t=>`<tr class="${t.duplicate?'dup':''} ${isBal(t)?'bal':''}">
+        <td>${t.bookDate}</td><td class="desc">${esc(t.description)}</td>
+        <td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td>
+        <td class="num">${fmt(t.ledgerBalance)}</td><td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td>
+        <td>${t.duplicate?'<span class="pill dup">Exists</span>':'<span class="pill new">New</span>'}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  });
+
+  html += `<div class="bar">
+    <div>${newRows ? `<strong>${newRows}</strong> new transaction(s) ready to import.` : 'Everything in this file is already imported.'}</div>
+    <div class="row" style="align-items:center">
+      ${unknown ? `<label><input type="checkbox" id="addMissing" checked> Add ${unknown} new account(s) to Bank Master as HDFC</label>` : ''}
+      <button class="btn ghost" style="color:#d6d2c6;border-color:#4a5468" onclick="cancelPreview()">Cancel</button>
+      <button class="btn gold" id="applyBtn" ${newRows?'':'disabled'} onclick="applyImport()">Import ${newRows} rows</button>
+    </div></div>`;
+  $('#preview').innerHTML = html;
+}
+
+function cancelPreview(){ current=null; $('#preview').innerHTML=''; msg('#upMsg',''); }
+
+async function applyImport(){
+  const add = $('#addMissing')?.checked ?? false;
+  const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: add,
+    accounts: current.accounts.map(a => ({ accountNo: a.accountNo, rows: a.rows.filter(t=>!t.duplicate) }))
+                              .filter(a => a.rows.length) };
+  $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
+  const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ cancelPreview(); msg('#upMsg',`Imported ${d.inserted} transaction(s). ${d.skipped} skipped.`,true); }
+  else { msg('#upMsg', d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
+}
+
+loadBanks();
+</script>
+</body>
+</html>

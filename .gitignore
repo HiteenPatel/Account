@@ -1,0 +1,8 @@
+# build output
+bin/
+obj/
+# secrets (connection string with SQL password)
+AccountsWeb/appsettings.json
+# bank data
+*.csv
+*.CSV
