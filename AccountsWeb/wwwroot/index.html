@@ -102,14 +102,16 @@
       <form id="bankForm" class="row">
         <label>Bank name <input type="text" name="bankName" value="HDFC" required></label>
         <label>Account number <input type="text" name="accountNo" placeholder="00670340001633" required pattern="\d+"></label>
+        <label>Account code <input type="text" name="accountCode" maxlength="25" placeholder="HDFC 10"></label>
+        <label>Account name <input type="text" name="accountName" maxlength="200" style="min-width:340px"></label>
         <button class="btn gold" type="submit">Add account</button>
       </form>
     </div>
     <div class="card">
       <h3>Registered accounts</h3>
       <table>
-        <thead><tr><th>ID</th><th>Bank</th><th>Account No.</th></tr></thead>
-        <tbody id="bankRows"><tr><td colspan="3">Loading…</td></tr></tbody>
+        <thead><tr><th>ID</th><th>Bank</th><th>Account No.</th><th>Account Code</th><th>Account Name</th><th></th></tr></thead>
+        <tbody id="bankRows"><tr><td colspan="6">Loading…</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -117,7 +119,7 @@
   <!-- UPLOAD -->
   <section id="tab-upload" class="hidden">
     <h2>Upload HDFC Statement</h2>
-    <p class="sub">Choose a consolidated statement CSV. Nothing is saved until you review it and click Import.</p>
+    <p class="sub">Choose a consolidated statement CSV. Nothing is saved until you review it and click Import. Importing deletes all previously imported transactions and replaces them with this file.</p>
     <div id="upMsg"></div>
     <div class="card">
       <div id="drop" class="drop">
@@ -134,9 +136,18 @@
     <h2>Account Reference Report</h2>
     <p class="sub">For each bank account: every entry, across all statements, whose description contains that account's last four digits.</p>
     <div class="row" style="margin-bottom:20px;align-items:center">
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600">
+        <input type="checkbox" id="jvSelAll" onchange="tickAll(this)"> Select all</label>
       <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
         <input type="checkbox" id="exactOnly"> Hide chance matches (digits only inside a reference number)</label>
       <button class="btn ghost" onclick="window.print()">Print</button>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Default exchange <select id="jvSegment" onchange="renderReport()" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)"></select></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Voucher by <select id="jvMode" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)">
+          <option value="group">Group (bank + date)</option>
+          <option value="transfer">Transfer</option></select></label>
+      <button class="btn gold" onclick="downloadJv()">Download JV CSV</button>
     </div>
     <div id="report"></div>
   </section>
@@ -145,6 +156,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const fmt = v => v == null ? '' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const dmy = s => (s ?? '').replace(/-/g, '/');
 const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const msg = (el, text, ok) => { $(el).innerHTML = text ? `<div class="msg ${ok?'ok':'err'}">${esc(text)}</div>` : ''; };
 
@@ -160,9 +172,13 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 
 // ---- Report ----
 let reportData = [];
+
+let acctCode = {};
 async function loadReport(){
   $('#report').innerHTML = '<div class="card">Loading…</div>';
-  reportData = await (await fetch('/api/report/last4')).json();
+  const [rep, list] = await Promise.all([fetch('/api/report/last4').then(r => r.json()), fetch('/api/banks').then(r => r.json())]);
+  acctCode = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  reportData = rep;
   renderReport();
 }
 $('#exactOnly').onchange = renderReport;
@@ -172,46 +188,171 @@ function refGroups(rows){
   rows.forEach(t => { const k = t.referenceNo || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
   return [...m.entries()];
 }
-function renderReport(){
+function reportGroups(){
   const exact = $('#exactOnly').checked;
   // Keep only references that appear more than once within the bank
   const multi = rows => refGroups(rows).filter(([, rs]) => rs.length > 1).flatMap(([, rs]) => rs);
-  const groups = reportData.map(g => ({...g, rows: multi(g.rows.filter(t => !exact || t.exact))})).filter(g => g.rows.length);
+  // ...then drop the bank's own statement entries, leaving only the other banks' side
+  return reportData.map(g => ({...g, rows: multi(g.rows.filter(t => !exact || t.exact))
+                                         .filter(t => t.stmtAccount !== g.accountNo)})).filter(g => g.rows.length);
+}
+
+// ---- Bulk JV CSV: one voucher per bank+date group, or per transfer ----
+// Each selected entry is a transfer between the group's bank and the statement bank:
+//   grid Debit  (statement credit) -> Dr group / Cr statement bank
+//   grid Credit (statement debit)  -> Dr statement bank / Cr group  (same as shown in the Report grid)
+// A transfer seen from both sides (same date, amount and HDFC reference) is used only once.
+async function downloadJv(){
+  const list = await (await fetch('/api/banks')).json();
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const groups = reportGroups().filter(g => g.rows.some(t => jvPick.has(rk(g, t))));
+  if (!groups.length) return alert('Select a group or its entries first.');
+  const segOf = g => jvSeg[g.accountNo] || $('#jvSegment').value;
+  const noSeg = groups.filter(g => !segOf(g) && g.rows.some(t => jvPick.has(rk(g, t))));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => acctCode[g.accountNo] || g.accountNo).join(', '));
+  let seg = '';
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const byGroup = $('#jvMode').value === 'group';
+  const lines = [], missing = new Set(); let vno = 0;
+  const ac = no => { if (!code[no]) missing.add(no); return code[no] || no; };
+  const line = (d, dr, cr, nar, amt) => lines.push([vno, d, dr, cr, q(nar), amt.toFixed(2), '', '', seg].join(','));
+  const seen = new Set();
+  const amtOf = t => Math.abs(t.debit || 0) || Math.abs(t.credit || 0);
+  const txKey = t => [t.bookDate, amtOf(t), ((t.description || '').match(/\bC\d{10,}\b/) || [t.referenceNo])[0]].join('|');
+  for (const g of groups) {
+    seg = segOf(g);
+    const rows = g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)));
+    rows.forEach(t => seen.add(txKey(t)));
+    const isIn = t => !!(t.credit || 0);   // true: shown in the grid's Debit column -> Dr group bank
+    if (byGroup) {
+      // One voucher per group bank + date: group bank's total leg(s), then one leg per entry
+      const byDate = new Map();
+      rows.forEach(t => { if (!byDate.has(t.bookDate)) byDate.set(t.bookDate, []); byDate.get(t.bookDate).push(t); });
+      for (const [bd, rs] of byDate) {
+        const d = dmy(bd), gc = ac(g.accountNo);
+        // Separate vouchers: money into the group bank, and money out of it
+        const ins = rs.filter(isIn), outs = rs.filter(t => !isIn(t));
+        if (ins.length) {
+          vno++;
+          line(d, gc, '', `Inter bank transfer Dr ${gc} ${d}`, ins.reduce((s, t) => s + amtOf(t), 0));
+          ins.forEach(t => line(d, '', ac(t.stmtAccount), (t.description || '').trim(), amtOf(t)));
+        }
+        if (outs.length) {
+          vno++;
+          line(d, '', gc, `Inter bank transfer Cr ${gc} ${d}`, outs.reduce((s, t) => s + amtOf(t), 0));
+          outs.forEach(t => line(d, ac(t.stmtAccount), '', (t.description || '').trim(), amtOf(t)));
+        }
+      }
+    } else for (const t of rows) {
+      vno++; const d = dmy(t.bookDate), nar = (t.description || '').trim(), amt = amtOf(t);
+      const [dr, cr] = isIn(t) ? [g.accountNo, t.stmtAccount] : [t.stmtAccount, g.accountNo];
+      line(d, ac(dr), '', nar, amt);
+      line(d, '', ac(cr), nar, amt);
+    }
+  }
+  if (!vno) return alert('No inter-bank transfers for the selected rows.');
+  if (missing.size && !confirm(`No Account Code in Bank Master for:\n${[...missing].join('\n')}\n\nThe account number will be used instead. Continue?`)) return;
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob),
+    download: `BULK JV ${new Set(groups.map(segOf)).size === 1 ? segOf(groups[0]) + ' ' : ''}${new Date().toISOString().slice(0,10)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+// Exchanges: top dropdown is the default, each group can override it
+const EXCHANGES = ['BSE_CASH','BSE_FNO','CD_NSE','ICEX','ICL','MCX','MF_BSE','MTF','NBFC','NSE_CASH','NSE_COM','NSE_FNO','NSE_SLBM'];
+const jvSeg = {};   // accountNo -> exchange chosen on that group
+const segOptions = (sel, blank) => `<option value="">${esc(blank)}</option>` +
+  EXCHANGES.map(x => `<option${x === sel ? ' selected' : ''}>${x}</option>`).join('');
+$('#jvSegment').innerHTML = segOptions('', '— choose —');
+
+// Group / row selection for the JV: keys of ticked rows (nothing selected at start)
+const jvPick = new Set();
+const rk = (g, t) => [g.accountNo, t.stmtAccount, t.bookDate, t.referenceNo, t.debit, t.credit, t.description].join('|');
+function tickRow(cb){ cb.checked ? jvPick.add(cb.dataset.k) : jvPick.delete(cb.dataset.k); syncGroup(cb.closest('.card')); }
+function tickGroup(cb){
+  const on = cb.checked, card = cb.closest('.card');
+  card.querySelectorAll('.jvRow').forEach(x => { x.checked = on; on ? jvPick.add(x.dataset.k) : jvPick.delete(x.dataset.k); });
+  syncGroup(card);
+}
+function syncGroup(card){
+  const rows = [...card.querySelectorAll('.jvRow')], g = card.querySelector('.jvGroup');
+  g.checked = rows.every(x => x.checked); g.indeterminate = !g.checked && rows.some(x => x.checked);
+  syncAll();
+}
+function syncAll(){
+  const rows = [...document.querySelectorAll('.jvRow')], a = $('#jvSelAll');
+  a.checked = rows.every(x => x.checked); a.indeterminate = !a.checked && rows.some(x => x.checked);
+}
+function tickAll(cb){
+  document.querySelectorAll('.jvRow').forEach(x => { x.checked = cb.checked; x.checked ? jvPick.add(x.dataset.k) : jvPick.delete(x.dataset.k); });
+  document.querySelectorAll('.jvGroup').forEach(x => { x.checked = cb.checked; x.indeterminate = false; });
+}
+
+function renderReport(){
+  const groups = reportGroups();
   $('#report').innerHTML = groups.length ? groups.map(g => {
-    const cr = g.rows.reduce((s,t)=>s+(t.credit||0),0), dr = g.rows.reduce((s,t)=>s+Math.abs(t.debit||0),0);
+    // Shown from the group bank's side: statement debit = credit to this bank, statement credit = debit
+    const cr = g.rows.reduce((s,t)=>s+Math.abs(t.debit||0),0), dr = g.rows.reduce((s,t)=>s+(t.credit||0),0);
     const last4 = g.accountNo.slice(-4);
     const hl = s => esc(s).split(last4).join(`<mark style="background:var(--gold-soft);color:var(--gold);font-weight:600">${last4}</mark>`);
     return `<div class="card"><div class="acct-head">
-      <div><h3>${esc(g.bankName)} · A/c ${esc(g.accountNo)}</h3><div class="meta">Matching on “${last4}”</div></div>
-      <div><span class="pill ok">${g.rows.length} entries</span>        <span class="pill new">Cr ₹ ${fmt(cr)}</span> <span class="pill warn">Dr ₹ ${fmt(dr)}</span></div></div>
-      <div class="scroll" style="max-height:none"><table><thead><tr><th>Statement A/c</th><th>Book date</th><th>Reference</th><th>Branch</th><th>Description</th>
+      <div><h3><input type="checkbox" class="jvGroup" title="Select this group for JV" onchange="tickGroup(this)"
+        style="width:16px;height:16px;margin-right:8px;vertical-align:middle">${esc(g.bankName)} · A/c ${esc(g.accountNo)}${acctCode[g.accountNo] ? ' · ' + esc(acctCode[g.accountNo]) : ''}</h3><div class="meta">Matching on “${last4}”</div></div>
+      <div><select class="jvGroupSeg" title="Exchange for this group" onchange="jvSeg['${esc(g.accountNo)}'] = this.value"
+          style="border:1px solid var(--line);border-radius:4px;padding:4px 8px;font:12px var(--sans);margin-right:6px">
+          ${segOptions(jvSeg[g.accountNo] || '', `Default${$('#jvSegment').value ? ' (' + $('#jvSegment').value + ')' : ''}`)}</select>
+        <span class="pill ok">${g.rows.length} entries</span>        <span class="pill new">Cr ₹ ${fmt(cr)}</span> <span class="pill warn">Dr ₹ ${fmt(dr)}</span></div></div>
+      <div class="scroll" style="max-height:none"><table><thead><tr><th></th><th>Statement A/c</th><th>Book date</th><th>Reference</th><th>Branch</th><th>Description</th>
         <th class="num">Balance</th><th class="num">Credit</th><th class="num">Debit</th></tr></thead><tbody>
       ${refGroups(g.rows).map(([ref, rs]) => {
         const rc = rs.reduce((s,t)=>s+(t.credit||0),0), rd = rs.reduce((s,t)=>s+Math.abs(t.debit||0),0);
         return rs.map(t=>`<tr style="${t.exact?'':'background:#fdf3f1'}" title="${t.exact?'':'Chance match: digits only inside a reference number'}">
-        <td style="white-space:nowrap">${esc(t.stmtAccount)}</td><td style="white-space:nowrap">${t.bookDate}</td>
+        <td><input type="checkbox" class="jvRow" data-k="${esc(rk(g,t))}" ${jvPick.has(rk(g,t))?'checked':''} onchange="tickRow(this)"></td>
+        <td style="white-space:nowrap">${esc(t.stmtAccount)}${acctCode[t.stmtAccount] ? `<br><span style="color:var(--muted)">${esc(acctCode[t.stmtAccount])}</span>` : ''}</td><td style="white-space:nowrap">${dmy(t.bookDate)}</td>
         <td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td><td class="desc">${hl(t.description)}</td>
-        <td class="num">${fmt(t.ledgerBalance)}</td><td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td></tr>`).join(''); }).join('')}
+        <td class="num">${fmt(t.ledgerBalance)}</td><td class="num cr">${t.debit ? fmt(Math.abs(t.debit)) : ''}</td><td class="num dr">${t.credit ? fmt(-t.credit) : ''}</td></tr>`).join(''); }).join('')}
       </tbody><tfoot><tr style="background:var(--ink);color:#fff;font-weight:600">
-        <td colspan="6" style="border:0">Total · ${g.rows.length} entries · Net ₹ ${fmt(cr-dr)}</td>
+        <td colspan="7" style="border:0">Total · ${g.rows.length} entries · Net ₹ ${fmt(cr-dr)}</td>
         <td class="num" style="border:0">${fmt(cr)}</td><td class="num" style="border:0">${fmt(-dr)}</td></tr></tfoot></table></div></div>`; }).join('')
     : '<div class="card">No matching entries.</div>';
+  document.querySelectorAll('#report .card').forEach(syncGroup);
 }
 
 // ---- Banks ----
+let banks = [];
 async function loadBanks(){
-  const list = await (await fetch('/api/banks')).json();
-  $('#bankRows').innerHTML = list.length ? list.map(b => `<tr>
-    <td>${b.bankId}</td><td>${esc(b.bankName)}</td><td>${esc(b.accountNo)}</td></tr>`).join('')
-    : '<tr><td colspan="3">No accounts yet.</td></tr>';
+  banks = await (await fetch('/api/banks')).json();
+  $('#bankRows').innerHTML = banks.length ? banks.map(b => `<tr data-id="${b.bankId}">
+    <td>${b.bankId}</td><td>${esc(b.bankName)}</td><td>${esc(b.accountNo)}</td>
+    <td>${esc(b.accountCode)}</td><td>${esc(b.accountName)}</td>
+    <td><button class="btn ghost" style="padding:5px 12px" onclick="editBank(${b.bankId})">Edit</button></td></tr>`).join('')
+    : '<tr><td colspan="6">No accounts yet.</td></tr>';
+}
+function editBank(id){
+  const b = banks.find(x => x.bankId === id), tr = document.querySelector(`#bankRows tr[data-id="${id}"]`);
+  const inp = (n, v, w, max) => `<input type="text" name="${n}" value="${esc(v)}" maxlength="${max}" style="min-width:${w}px">`;
+  tr.innerHTML = `<td>${b.bankId}</td><td>${inp('bankName', b.bankName, 90, 100)}</td><td>${esc(b.accountNo)}</td>
+    <td>${inp('accountCode', b.accountCode, 110, 25)}</td><td>${inp('accountName', b.accountName, 320, 200)}</td>
+    <td style="white-space:nowrap"><button class="btn gold" style="padding:5px 12px" onclick="saveBank(${id})">Save</button>
+      <button class="btn ghost" style="padding:5px 12px" onclick="loadBanks()">Cancel</button></td>`;
+}
+async function saveBank(id){
+  const tr = document.querySelector(`#bankRows tr[data-id="${id}"]`), v = n => tr.querySelector(`[name=${n}]`).value;
+  const r = await fetch(`/api/banks/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({bankName:v('bankName'),accountCode:v('accountCode'),accountName:v('accountName')})});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ msg('#bankMsg',`Bank ID ${id} updated.`,true); loadBanks(); }
+  else msg('#bankMsg', d.error || 'Could not update account.');
 }
 $('#bankForm').onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target);
   const r = await fetch('/api/banks',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({bankName:f.get('bankName'),accountNo:f.get('accountNo')})});
+    body:JSON.stringify({bankName:f.get('bankName'),accountNo:f.get('accountNo'),
+      accountCode:f.get('accountCode'),accountName:f.get('accountName')})});
   const d = await r.json().catch(()=>({}));
-  if (r.ok){ msg('#bankMsg',`Account ${f.get('accountNo')} added.`,true); e.target.accountNo.value=''; loadBanks(); }
+  if (r.ok){ msg('#bankMsg',`Account ${f.get('accountNo')} added.`,true);
+    ['accountNo','accountCode','accountName'].forEach(n => e.target[n].value=''); loadBanks(); }
   else msg('#bankMsg', d.error || 'Could not add account.');
 };
 
@@ -260,7 +401,7 @@ function render(){
       <div class="scroll"><table><thead><tr><th>Book date</th><th>Description</th><th class="num">Credit</th>
         <th class="num">Debit</th><th class="num">Balance</th><th>Reference</th><th>Branch</th><th>Status</th></tr></thead><tbody>
       ${a.rows.map(t=>`<tr class="${t.duplicate?'dup':''} ${isBal(t)?'bal':''}">
-        <td>${t.bookDate}</td><td class="desc">${esc(t.description)}</td>
+        <td style="white-space:nowrap">${dmy(t.bookDate)}</td><td class="desc">${esc(t.description)}</td>
         <td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td>
         <td class="num">${fmt(t.ledgerBalance)}</td><td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td>
         <td>${t.duplicate?'<span class="pill dup">Exists</span>':'<span class="pill new">New</span>'}</td></tr>`).join('')}
@@ -280,6 +421,7 @@ function render(){
 function cancelPreview(){ current=null; $('#preview').innerHTML=''; msg('#upMsg',''); }
 
 async function applyImport(){
+  if (!confirm('This will DELETE all existing transactions and import only this file. Continue?')) return;
   const add = $('#addMissing')?.checked ?? false;
   const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: add,
     accounts: current.accounts.map(a => ({ accountNo: a.accountNo, rows: a.rows.filter(t=>!t.duplicate) }))
@@ -287,7 +429,7 @@ async function applyImport(){
   $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
   const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
-  if (r.ok){ cancelPreview(); msg('#upMsg',`Imported ${d.inserted} transaction(s). ${d.skipped} skipped.`,true); }
+  if (r.ok){ cancelPreview(); msg('#upMsg',`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped.`,true); }
   else { msg('#upMsg', d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
 }
 

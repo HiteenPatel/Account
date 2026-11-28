@@ -22,10 +22,11 @@ app.MapGet("/api/banks", async () =>
     await using var c = await Open();
     var cmd = new SqlCommand(@"
         SELECT m.Bank_ID, m.Bank_Name, m.Account_No,
-               COUNT(t.Txn_ID) AS Txns, MAX(t.Book_Date) AS LastDate
+               COUNT(t.Txn_ID) AS Txns, MAX(t.Book_Date) AS LastDate,
+               m.Account_Code, m.Account_Name
         FROM dbo.Bank_Master m
         LEFT JOIN dbo.Bank_Transactions t ON t.Bank_ID = m.Bank_ID
-        GROUP BY m.Bank_ID, m.Bank_Name, m.Account_No
+        GROUP BY m.Bank_ID, m.Bank_Name, m.Account_No, m.Account_Code, m.Account_Name
         ORDER BY m.Bank_Name, m.Account_No", c);
     var list = new List<object>();
     await using var r = await cmd.ExecuteReaderAsync();
@@ -36,9 +37,27 @@ app.MapGet("/api/banks", async () =>
             bankName = r.GetString(1),
             accountNo = r.GetString(2),
             txns = r.GetInt32(3),
-            lastDate = r.IsDBNull(4) ? null : r.GetDateTime(4).ToString("dd-MM-yyyy")
+            lastDate = r.IsDBNull(4) ? null : r.GetDateTime(4).ToString("dd-MM-yyyy"),
+            accountCode = r.IsDBNull(5) ? null : r.GetString(5),
+            accountName = r.IsDBNull(6) ? null : r.GetString(6)
         });
     return Results.Ok(list);
+});
+
+app.MapPut("/api/banks/{id:int}", async (int id, BankInput b) =>
+{
+    var name = b.BankName?.Trim();
+    if (string.IsNullOrEmpty(name))
+        return Results.BadRequest(new { error = "Bank name is required." });
+    await using var c = await Open();
+    var cmd = new SqlCommand(@"UPDATE dbo.Bank_Master
+        SET Bank_Name=@n, Account_Code=@code, Account_Name=@an WHERE Bank_ID=@id", c);
+    cmd.Parameters.AddWithValue("@id", id);
+    cmd.Parameters.AddWithValue("@n", name);
+    Db.AddMasterParams(cmd, b);
+    return await cmd.ExecuteNonQueryAsync() == 0
+        ? Results.NotFound(new { error = $"Bank ID {id} not found." })
+        : Results.Ok(new { bankId = id });
 });
 
 app.MapPost("/api/banks", async (BankInput b) =>
@@ -57,9 +76,11 @@ app.MapPost("/api/banks", async (BankInput b) =>
         return Results.Conflict(new { error = $"Account {acct} already exists." });
 
     var ins = new SqlCommand(
-        "INSERT dbo.Bank_Master(Bank_Name, Account_No) OUTPUT INSERTED.Bank_ID VALUES(@n,@a)", c);
+        @"INSERT dbo.Bank_Master(Bank_Name, Account_No, Account_Code, Account_Name)
+          OUTPUT INSERTED.Bank_ID VALUES(@n,@a,@code,@an)", c);
     ins.Parameters.AddWithValue("@n", name);
     ins.Parameters.AddWithValue("@a", acct);
+    Db.AddMasterParams(ins, b);
     var id = (int)(await ins.ExecuteScalarAsync())!;
     return Results.Ok(new { bankId = id });
 });
@@ -117,7 +138,8 @@ app.MapPost("/api/preview", async (IFormFile file) =>
         var rows = new List<object>();
         foreach (var t in acc.Rows)
         {
-            bool dup = bankId != null && await Db.IsDuplicate(c, bankId.Value, t);
+            // Import replaces all existing transactions, so nothing in the file counts as a duplicate
+            const bool dup = false;
             rows.Add(new { t.BookDate, t.Description, t.LedgerBalance, t.Credit, t.Debit,
                            t.ValueDate, t.ReferenceNo, t.Branch, duplicate = dup });
         }
@@ -131,9 +153,12 @@ app.MapPost("/api/import", async (ImportRequest req) =>
 {
     await using var c = await Open();
     await using var tx = (SqlTransaction)await c.BeginTransactionAsync();
-    int inserted = 0, skipped = 0;
+    int inserted = 0, skipped = 0, deleted;
     try
     {
+        // Each upload replaces the previous data: clear all transactions first (rolled back if the import fails)
+        deleted = await new SqlCommand("DELETE FROM dbo.Bank_Transactions", c, tx).ExecuteNonQueryAsync();
+
         foreach (var acc in req.Accounts)
         {
             var idCmd = new SqlCommand("SELECT Bank_ID FROM dbo.Bank_Master WHERE Account_No=@a", c, tx);
@@ -165,7 +190,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             }
         }
         await tx.CommitAsync();
-        return Results.Ok(new { inserted, skipped });
+        return Results.Ok(new { inserted, skipped, deleted });
     }
     catch (Exception ex)
     {
@@ -177,7 +202,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
 app.Run();
 
 // ---------- Types ----------
-record BankInput(string? BankName, string? AccountNo);
+record BankInput(string? BankName, string? AccountNo, string? AccountCode = null, string? AccountName = null);
 record ImportRequest(string? FileName, string? BankName, bool AddMissingAccounts, List<AccountRows> Accounts);
 record AccountRows(string AccountNo, List<Txn> Rows);
 record Txn(string BookDate, string? Description, decimal? LedgerBalance, decimal? Credit, decimal? Debit,
@@ -188,6 +213,14 @@ static class Db
     static object N(object? v) => v ?? DBNull.Value;
     static object D(string? s) => string.IsNullOrEmpty(s) ? DBNull.Value
         : DateTime.ParseExact(s, "dd-MM-yyyy", CultureInfo.InvariantCulture);
+
+    static object Opt(string? s) => string.IsNullOrWhiteSpace(s) ? DBNull.Value : s.Trim();
+
+    public static void AddMasterParams(SqlCommand cmd, BankInput b)
+    {
+        cmd.Parameters.AddWithValue("@code", Opt(b.AccountCode));
+        cmd.Parameters.AddWithValue("@an", Opt(b.AccountName));
+    }
 
     public static void AddTxnParams(SqlCommand cmd, int bankId, Txn t)
     {

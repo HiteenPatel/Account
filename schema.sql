@@ -9,6 +9,11 @@ CREATE TABLE dbo.Bank_Master (
     Account_No  VARCHAR(30)   NOT NULL UNIQUE
 );
 GO
+IF COL_LENGTH('dbo.Bank_Master','Account_Code') IS NULL
+    ALTER TABLE dbo.Bank_Master ADD Account_Code VARCHAR(25) NULL;
+IF COL_LENGTH('dbo.Bank_Master','Account_Name') IS NULL
+    ALTER TABLE dbo.Bank_Master ADD Account_Name VARCHAR(200) NULL;
+GO
 IF OBJECT_ID('dbo.Bank_Transactions') IS NULL
 CREATE TABLE dbo.Bank_Transactions (
     Txn_ID             BIGINT IDENTITY(1,1) PRIMARY KEY,
