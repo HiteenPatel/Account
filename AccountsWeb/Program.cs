@@ -6,6 +6,22 @@ var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 string cs = builder.Configuration.GetConnectionString("Accounts")!;
 
+// Create the exported-references table if the database predates it
+await using (var c0 = new SqlConnection(cs))
+{
+    await c0.OpenAsync();
+    await new SqlCommand(@"IF OBJECT_ID('dbo.Exported_Refs') IS NULL
+        CREATE TABLE dbo.Exported_Refs (Reference_No VARCHAR(50) NOT NULL PRIMARY KEY,
+                                        Exported_At DATETIME2 NOT NULL DEFAULT SYSDATETIME());
+        IF OBJECT_ID('dbo.Exported_Transactions') IS NULL
+        CREATE TABLE dbo.Exported_Transactions (
+            Archive_ID BIGINT IDENTITY(1,1) PRIMARY KEY, Txn_ID BIGINT NULL, Bank_ID INT NOT NULL,
+            Book_Date DATE NOT NULL, Description NVARCHAR(500) NULL, Ledger_Balance DECIMAL(18,2) NULL,
+            Credit DECIMAL(18,2) NULL, Debit DECIMAL(18,2) NULL, Value_Date DATE NULL,
+            Reference_No VARCHAR(50) NULL, Transaction_Branch NVARCHAR(100) NULL, Source_File NVARCHAR(260) NULL,
+            Exported_At DATETIME2 NOT NULL DEFAULT SYSDATETIME())", c0).ExecuteNonQueryAsync();
+}
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -97,6 +113,7 @@ app.MapGet("/api/report/last4", async () =>
         FROM dbo.Bank_Master m
         JOIN dbo.Bank_Transactions t ON t.Description LIKE '%'+RIGHT(m.Account_No,4)+'%'
         JOIN dbo.Bank_Master s ON s.Bank_ID=t.Bank_ID
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Exported_Refs e WHERE e.Reference_No = t.Reference_No)
         ORDER BY m.Bank_Name, m.Account_No, t.Book_Date, t.Txn_ID", c);
     var groups = new Dictionary<int, (string bank, string acct, List<object> rows)>();
     await using var r = await cmd.ExecuteReaderAsync();
@@ -115,6 +132,40 @@ app.MapGet("/api/report/last4", async () =>
         });
     }
     return Results.Ok(groups.Values.Select(g => new { bankName = g.bank, accountNo = g.acct, rows = g.rows }));
+});
+
+// ---------- Mark references as exported (they stop appearing in the Report) ----------
+app.MapPost("/api/exported", async (List<string> refs) =>
+{
+    await using var c = await Open();
+    await using var tx = (SqlTransaction)await c.BeginTransactionAsync();
+    int moved = 0;
+    try
+    {
+        foreach (var rf in refs.Select(x => x?.Trim()).Where(x => !string.IsNullOrEmpty(x)).Distinct())
+        {
+            // Remember the reference, move its rows to the archive, and remove them from the main table
+            var cmd = new SqlCommand(@"
+                IF NOT EXISTS (SELECT 1 FROM dbo.Exported_Refs WHERE Reference_No=@r)
+                    INSERT dbo.Exported_Refs(Reference_No) VALUES(@r);
+                INSERT dbo.Exported_Transactions(Txn_ID,Bank_ID,Book_Date,Description,Ledger_Balance,Credit,Debit,
+                    Value_Date,Reference_No,Transaction_Branch,Source_File)
+                SELECT Txn_ID,Bank_ID,Book_Date,Description,Ledger_Balance,Credit,Debit,
+                    Value_Date,Reference_No,Transaction_Branch,Source_File
+                FROM dbo.Bank_Transactions WHERE Reference_No=@r;
+                DELETE FROM dbo.Bank_Transactions WHERE Reference_No=@r;", c, tx);
+            cmd.Parameters.AddWithValue("@r", rf!);
+            await cmd.ExecuteNonQueryAsync();
+            moved++;
+        }
+        await tx.CommitAsync();
+        return Results.Ok(new { moved });
+    }
+    catch (Exception ex)
+    {
+        await tx.RollbackAsync();
+        return Results.Problem(ex.Message);
+    }
 });
 
 // ---------- Preview (no writes) ----------
@@ -153,7 +204,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
 {
     await using var c = await Open();
     await using var tx = (SqlTransaction)await c.BeginTransactionAsync();
-    int inserted = 0, skipped = 0, deleted;
+    int inserted = 0, skipped = 0, exported = 0, deleted;
     try
     {
         // Each upload replaces the previous data: clear all transactions first (rolled back if the import fails)
@@ -179,6 +230,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             foreach (var t in acc.Rows)
             {
                 if (await Db.IsDuplicate(c, bankId, t, tx)) { skipped++; continue; }
+                if (await Db.IsExported(c, t.ReferenceNo, tx)) { exported++; continue; }
                 var cmd = new SqlCommand(@"
                     INSERT dbo.Bank_Transactions(Bank_ID,Book_Date,Description,Ledger_Balance,Credit,Debit,
                         Value_Date,Reference_No,Transaction_Branch,Source_File)
@@ -190,7 +242,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             }
         }
         await tx.CommitAsync();
-        return Results.Ok(new { inserted, skipped, deleted });
+        return Results.Ok(new { inserted, skipped, exported, deleted });
     }
     catch (Exception ex)
     {
@@ -233,6 +285,15 @@ static class Db
         cmd.Parameters.AddWithValue("@vd", D(t.ValueDate));
         cmd.Parameters.AddWithValue("@ref", N(t.ReferenceNo));
         cmd.Parameters.AddWithValue("@br", N(t.Branch));
+    }
+
+    // Reference already written to an R/P file earlier = don't import it again
+    public static async Task<bool> IsExported(SqlConnection c, string? reference, SqlTransaction? tx = null)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return false;
+        var cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Exported_Refs WHERE Reference_No=@r", c, tx);
+        cmd.Parameters.AddWithValue("@r", reference.Trim());
+        return (int)(await cmd.ExecuteScalarAsync())! > 0;
     }
 
     // Same account + date + description + amounts + reference = already imported

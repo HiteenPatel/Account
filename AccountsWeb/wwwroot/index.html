@@ -147,7 +147,8 @@
         Voucher by <select id="jvMode" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)">
           <option value="group">Group (bank + date)</option>
           <option value="transfer">Transfer</option></select></label>
-      <button class="btn gold" onclick="downloadJv()">Download JV CSV</button>
+      <button class="btn gold hidden" onclick="downloadJv()">Download JV CSV</button>
+      <button class="btn gold" onclick="downloadRp()">Download R/P CSV</button>
     </div>
     <div id="report"></div>
   </section>
@@ -256,6 +257,50 @@ async function downloadJv(){
   const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob),
     download: `BULK JV ${new Set(groups.map(segOf)).size === 1 ? segOf(groups[0]) + ' ' : ''}${new Date().toISOString().slice(0,10)}.csv`});
   a.click(); URL.revokeObjectURL(a.href);
+}
+
+// ---- R/P CSV: one line per selected entry ----
+// BOOKDATE,GROUP BANK,NARRATION,AMT,,EXCHANGE,STATEMENT A/C,R/P,,,,,,,
+// AMT is always positive; R/P flag: grid Debit column -> P, grid Credit column -> R
+async function downloadRp(){
+  const list = await (await fetch('/api/banks')).json();
+  const name = Object.fromEntries(list.map(b => [b.accountNo, b.accountName]));
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const groups = reportGroups().filter(g => g.rows.some(t => jvPick.has(rk(g, t))));
+  if (!groups.length) return alert('Select a group or its entries first.');
+  const segOf = g => jvSeg[g.accountNo] || $('#jvSegment').value;
+  const noSeg = groups.filter(g => !segOf(g));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => acctCode[g.accountNo] || g.accountNo).join(', '));
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const missing = new Set();
+  const from = (m, what) => no => { if (!m[no]) missing.add(`${no} (Account ${what})`); return q((m[no] || no).trim()); };
+  const an = from(name, 'Name'), ac = from(code, 'Code');
+  const amtOf = t => Math.abs(t.debit || 0) || Math.abs(t.credit || 0);
+  const txKey = t => [t.bookDate, amtOf(t), ((t.description || '').match(/\bC\d{10,}\b/) || [t.referenceNo])[0]].join('|');
+  const seen = new Set(), lines = [], refs = new Set();
+  const stamp = '04/12/2020 23:31';   // fixed value required in the last column
+  for (const g of groups) {
+    g.rows.forEach(t => { if (jvPick.has(rk(g, t)) && t.referenceNo) refs.add(t.referenceNo); });
+    for (const t of g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)))) {
+      seen.add(txKey(t));
+      const pay = !!(t.credit || 0);   // shown in grid Debit column -> P
+      // Col 2: statement bank's Account Name (receiver); col 4: Reference No; col 7: group bank's Account Code (payer)
+      lines.push([dmy(t.bookDate), an(t.stmtAccount), q((t.description || '').trim()), q(t.referenceNo || ''), +amtOf(t).toFixed(2),
+                  segOf(g), ac(g.accountNo), pay ? 'P' : 'R', '', '', '', '', '', '', stamp].join(','));
+    }
+  }
+  if (!lines.length) return alert('No entries for the selected rows.');
+  if (missing.size) return alert(`File not created.\n\nAdd these in Bank Master first:\n${[...missing].join('\n')}`);
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob),
+    download: `RP ${new Date().toISOString().slice(0,10)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+  // Remember these references so they don't come in the Report again
+  const res = await fetch('/api/exported', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify([...refs])});
+  if (!res.ok) return alert('File created, but saving the exported entries failed. They will still show in the Report.');
+  jvPick.clear();
+  loadReport();
 }
 
 // Exchanges: top dropdown is the default, each group can override it
@@ -429,7 +474,7 @@ async function applyImport(){
   $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
   const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
-  if (r.ok){ cancelPreview(); msg('#upMsg',`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped.`,true); }
+  if (r.ok){ cancelPreview(); msg('#upMsg',`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.`,true); }
   else { msg('#upMsg', d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
 }
 
