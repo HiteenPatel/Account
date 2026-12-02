@@ -134,6 +134,39 @@ app.MapGet("/api/report/last4", async () =>
     return Results.Ok(groups.Values.Select(g => new { bankName = g.bank, accountNo = g.acct, rows = g.rows }));
 });
 
+// ---------- Report 1: transactions whose Reference_No occurs more than once ----------
+app.MapGet("/api/report/repeated-refs", async () =>
+{
+    await using var c = await Open();
+    var cmd = new SqlCommand(@"
+        SELECT LTRIM(RTRIM(t.Reference_No)), m.Bank_Name, m.Account_No, t.Book_Date, t.Description,
+               t.Credit, t.Debit, t.Ledger_Balance, t.Value_Date, t.Transaction_Branch, t.Source_File
+        FROM dbo.Bank_Transactions t
+        JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+        WHERE LTRIM(RTRIM(t.Reference_No)) IN (
+            SELECT LTRIM(RTRIM(Reference_No)) FROM dbo.Bank_Transactions
+            WHERE LTRIM(RTRIM(ISNULL(Reference_No,''))) <> ''
+            GROUP BY LTRIM(RTRIM(Reference_No)) HAVING COUNT(*) > 1)
+        ORDER BY LTRIM(RTRIM(t.Reference_No)), t.Book_Date, t.Txn_ID", c);
+    var groups = new List<(string refNo, List<object> rows)>();
+    await using var r = await cmd.ExecuteReaderAsync();
+    while (await r.ReadAsync())
+    {
+        decimal? Dec(int i) => r.IsDBNull(i) ? null : r.GetDecimal(i);
+        string? Str(int i) => r.IsDBNull(i) ? null : r.GetValue(i).ToString();
+        string? Dt(int i) => r.IsDBNull(i) ? null : r.GetDateTime(i).ToString("dd-MM-yyyy");
+        var rf = r.GetString(0);
+        if (groups.Count == 0 || groups[^1].refNo != rf) groups.Add((rf, new()));
+        groups[^1].rows.Add(new
+        {
+            bankName = Str(1), accountNo = Str(2), bookDate = Dt(3), description = Str(4),
+            credit = Dec(5), debit = Dec(6), ledgerBalance = Dec(7), valueDate = Dt(8),
+            branch = Str(9), sourceFile = Str(10)
+        });
+    }
+    return Results.Ok(groups.Select(g => new { referenceNo = g.refNo, count = g.rows.Count, rows = g.rows }));
+});
+
 // ---------- Mark references as exported (they stop appearing in the Report) ----------
 app.MapPost("/api/exported", async (List<string> refs) =>
 {
@@ -169,16 +202,56 @@ app.MapPost("/api/exported", async (List<string> refs) =>
 });
 
 // ---------- Preview (no writes) ----------
-app.MapPost("/api/preview", async (IFormFile file) =>
+// Accepts one or more files (any supported format). Rows that appear in more than one file
+// (same account + date + reference + amounts + balance) are kept only once.
+app.MapPost("/api/preview", async (HttpRequest http) =>
 {
-    using var reader = new StreamReader(file.OpenReadStream());
-    var parsed = HdfcParser.Parse(await reader.ReadToEndAsync());
-    if (parsed.Count == 0)
-        return Results.BadRequest(new { error = "No HDFC account statements found in this file." });
+    var form = await http.ReadFormAsync();
+    if (form.Files.Count == 0) return Results.BadRequest(new { error = "No file selected." });
+    string? chosenAcct = form["accountNo"].FirstOrDefault()?.Trim();
+
+    var merged = new List<HdfcParser.Account>();
+    var seen = new HashSet<string>();
+    var needAccount = new List<string>();
+    int repeated = 0;
+
+    // Parse files that carry an account number first, so a file without one can borrow it
+    var parsedFiles = new List<(string name, List<HdfcParser.Account> accts)>();
+    foreach (var f in form.Files)
+    {
+        var accts = StatementParser.Parse(f.FileName, f.OpenReadStream());
+        if (accts.Count == 0)
+            return Results.BadRequest(new { error = $"No transactions found in {f.FileName}." });
+        parsedFiles.Add((f.FileName, accts));
+    }
+    var knownAccts = parsedFiles.SelectMany(p => p.accts).Select(a => a.AccountNo).Where(a => a != "").Distinct().ToList();
+
+    foreach (var (name, accts) in parsedFiles.OrderBy(p => p.accts.Any(a => a.AccountNo == "")))
+        foreach (var acc in accts)
+        {
+            var acctNo = acc.AccountNo;
+            if (acctNo == "")
+            {
+                if (!string.IsNullOrEmpty(chosenAcct)) acctNo = chosenAcct;
+                else if (knownAccts.Count == 1) acctNo = knownAccts[0];
+                else { needAccount.Add(name); continue; }
+            }
+            var target = merged.FirstOrDefault(m => m.AccountNo == acctNo);
+            if (target == null) { target = new HdfcParser.Account(acctNo, new(), acc.BankHint); merged.Add(target); }
+            foreach (var t in acc.Rows)
+            {
+                var key = string.Join("|", acctNo, t.BookDate, t.ReferenceNo?.Trim() ?? t.Description?.Trim(),
+                                      t.Credit ?? 0, t.Debit ?? 0, t.LedgerBalance ?? 0);
+                if (seen.Add(key)) target.Rows.Add(t); else repeated++;
+            }
+        }
+
+    if (needAccount.Count > 0)
+        return Results.BadRequest(new { error = $"{string.Join(", ", needAccount)} has no account number. Select the account and upload again.", needAccount = true });
 
     await using var c = await Open();
     var result = new List<object>();
-    foreach (var acc in parsed)
+    foreach (var acc in merged)
     {
         var idCmd = new SqlCommand("SELECT Bank_ID, Bank_Name FROM dbo.Bank_Master WHERE Account_No=@a", c);
         idCmd.Parameters.AddWithValue("@a", acc.AccountNo);
@@ -194,9 +267,10 @@ app.MapPost("/api/preview", async (IFormFile file) =>
             rows.Add(new { t.BookDate, t.Description, t.LedgerBalance, t.Credit, t.Debit,
                            t.ValueDate, t.ReferenceNo, t.Branch, duplicate = dup });
         }
-        result.Add(new { accountNo = acc.AccountNo, bankId, bankName, rows });
+        result.Add(new { accountNo = acc.AccountNo, bankId, bankName, bankHint = acc.BankHint, rows });
     }
-    return Results.Ok(new { fileName = file.FileName, accounts = result });
+    return Results.Ok(new { fileName = string.Join(", ", form.Files.Select(f => f.FileName)),
+                            fileCount = form.Files.Count, repeated, accounts = result });
 }).DisableAntiforgery();
 
 // ---------- Import (writes, in one transaction) ----------
@@ -221,7 +295,8 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             {
                 var ins = new SqlCommand(
                     "INSERT dbo.Bank_Master(Bank_Name, Account_No) OUTPUT INSERTED.Bank_ID VALUES(@n,@a)", c, tx);
-                ins.Parameters.AddWithValue("@n", string.IsNullOrWhiteSpace(req.BankName) ? "HDFC" : req.BankName);
+                ins.Parameters.AddWithValue("@n", !string.IsNullOrWhiteSpace(acc.BankName) ? acc.BankName
+                    : string.IsNullOrWhiteSpace(req.BankName) ? "HDFC" : req.BankName);
                 ins.Parameters.AddWithValue("@a", acc.AccountNo);
                 bankId = (int)(await ins.ExecuteScalarAsync())!;
             }
@@ -256,7 +331,7 @@ app.Run();
 // ---------- Types ----------
 record BankInput(string? BankName, string? AccountNo, string? AccountCode = null, string? AccountName = null);
 record ImportRequest(string? FileName, string? BankName, bool AddMissingAccounts, List<AccountRows> Accounts);
-record AccountRows(string AccountNo, List<Txn> Rows);
+record AccountRows(string AccountNo, List<Txn> Rows, string? BankName = null);
 record Txn(string BookDate, string? Description, decimal? LedgerBalance, decimal? Credit, decimal? Debit,
            string? ValueDate, string? ReferenceNo, string? Branch);
 
@@ -313,7 +388,7 @@ static class Db
 
 static class HdfcParser
 {
-    public record Account(string AccountNo, List<Txn> Rows);
+    public record Account(string AccountNo, List<Txn> Rows, string? BankHint = "HDFC");
 
     public static List<Account> Parse(string text)
     {
@@ -334,7 +409,7 @@ static class HdfcParser
         return accounts.Where(a => a.Rows.Count > 0).ToList();
     }
 
-    static List<string> SplitCsv(string line)
+    public static List<string> SplitCsv(string line)
     {
         var res = new List<string>(); var sb = new StringBuilder(); bool q = false;
         for (int i = 0; i < line.Length; i++)
@@ -346,5 +421,183 @@ static class HdfcParser
         }
         res.Add(sb.ToString());
         return res;
+    }
+}
+
+// Picks the right parser for a file: HDFC consolidated CSV, or the
+// "Trans Date / Value Date / Description/Narration ..." statement as .txt or .xls
+static class StatementParser
+{
+    static readonly System.Text.RegularExpressions.Regex Amt = new(@"^-?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^-?\d+(?:\.\d+)?$");
+    // date,date,description(may contain commas),ref,debit,credit,balance  (amounts have unquoted thousand commas)
+    static readonly System.Text.RegularExpressions.Regex TxtRow = new(
+        @"^(\d{4}-\d{2}-\d{2}),(\d{4}-\d{2}-\d{2}),(.*?),([^,]*),\s*(-?\d{1,3}(?:,\d{3})*\.\d{2}|-)\s*,\s*(-?\d{1,3}(?:,\d{3})*\.\d{2}|-)\s*,\s*(-?\d{1,3}(?:,\d{3})*\.\d{2})?\s*$");
+
+    public static List<HdfcParser.Account> Parse(string fileName, Stream s)
+    {
+        if (fileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            return ParseExcel(s);
+        var text = new StreamReader(s).ReadToEnd();
+        if (text.Contains("Statement of Account for")) return HdfcParser.Parse(text);
+        if (text.Contains("Transaction Date,Transaction Description,Transaction Amount")) return ParseHdfcDetail(text);
+        if (text.Contains("S.NO,Transaction Date")) return ParseAxis(text);
+        if (text.Contains("Tran Date,Tran Particular")) return ParseIciciCsv(text);
+        if (text.Contains("Transaction ID\tValue Date")) return ParseIciciTab(text);
+        return ParseTxt(text);
+    }
+
+    static string[] Lines(string text) => text.Replace("\r", "").Split('\n');
+    static string AcctFrom(string text, string pattern)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text, pattern);
+        return m.Success ? m.Groups[1].Value : "";
+    }
+    // Amount + "D"/"DR"/"C"/"CR" → (debit, credit); debit stored negative by Make()
+    static (decimal? dr, decimal? cr) Side(decimal? amt, string? dc) =>
+        (dc ?? "").Trim().ToUpperInvariant().StartsWith("D") ? (amt, null) : (null, amt);
+
+    // HDFC "Statement of Account" with Transaction Amount + Debit / Credit columns
+    static List<HdfcParser.Account> ParseHdfcDetail(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Account No\s*:\s*(\d+)"), new(), "HDFC");
+        foreach (var line in Lines(text))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(line, @"^\d{2}/\d{2}/\d{4}")) continue;
+            var f = HdfcParser.SplitCsv(line);
+            if (f.Count < 8) continue;
+            int n = f.Count;   // description may contain commas: take fixed columns from both ends
+            var desc = string.Join(",", f.Skip(1).Take(n - 7));
+            var (dr, cr) = Side(Num(f[n - 6]), f[n - 5]);
+            acc.Rows.Add(Make(f[0], f[n - 3], desc, f[n - 4], dr, cr, Num(f[n - 1])) with { Branch = Clean(f[n - 2]) });
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    // Axis: S.NO,Txn Date,Value Date,Particulars,Amount,DR/CR,Balance,Cheque,Branch
+    static List<HdfcParser.Account> ParseAxis(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Statement of Account No\s*-\s*(\d+)"), new(), "AXIS");
+        foreach (var line in Lines(text))
+        {
+            var f = HdfcParser.SplitCsv(line);
+            if (f.Count < 9 || Dmy(f[1]) == null) continue;
+            var (dr, cr) = Side(Num(f[4]), f[5]);
+            // No reference column: use the UTR/ref embedded in Particulars when there is one
+            var refNo = Clean(f[7]) ?? AcctFrom(f[3], @"/((?:[A-Z]{4}[RHN]\d{10,})|\d{12})/");
+            acc.Rows.Add(Make(f[1], f[2], f[3], refNo, dr, cr, Num(f[6])) with { Branch = Clean(f[8]) });
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    // ICICI CSV: Account Number,Tran Date,Tran Particular,Tran Remarks,Inst Num,Sol,Currency,Dr,Cr,Bal,Branch
+    static List<HdfcParser.Account> ParseIciciCsv(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Ac No:(\d+)"), new(), "ICICI");
+        foreach (var line in Lines(text))
+        {
+            if (!line.StartsWith("Ac No:")) continue;
+            var f = HdfcParser.SplitCsv(line);
+            if (f.Count < 11) continue;
+            int n = f.Count;   // particulars may contain commas
+            var part = string.Join(",", f.Skip(2).Take(n - 10));
+            decimal? dr = Num(f[n - 4]), cr = Num(f[n - 3]);
+            if (dr == 0) dr = null; if (cr == 0) cr = null;
+            if (part.Trim() == "B/F") part = "Opening Balance";
+            acc.Rows.Add(Make(f[1], f[1], part, Clean(f[n - 7]) ?? Clean(f[n - 8]), dr, cr, Num(f[n - 2])) with { Branch = Clean(f[n - 1]) });
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    // ICICI tab-separated "Detailed Statement": No, Txn ID, Value Date, Posted, Cheque, Description, Cr/Dr, Amount, Balance
+    static List<HdfcParser.Account> ParseIciciTab(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Account Id\s*:\s*(\d+)"), new(), "ICICI");
+        foreach (var line in Lines(text))
+        {
+            var f = line.Split('\t');
+            if (f.Length < 9 || !int.TryParse(f[0].Trim(), out _)) continue;
+            var (dr, cr) = Side(Num(f[7]), f[6]);
+            acc.Rows.Add(Make(f[3], f[2], f[5], Clean(f[4]) ?? f[1], dr, cr, Num(f[8])));
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    static decimal? Num(string? v)
+    {
+        // Handles "89,200,000.00", Indian "9,10,00,000.00", tabs, and Axis-style "-,12,02,72,851.56"
+        v = System.Text.RegularExpressions.Regex.Replace(v ?? "", @"[\s,]", "");
+        if (v == "" || v == "-") return null;
+        return decimal.TryParse(v, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                                CultureInfo.InvariantCulture, out var d) ? d : null;
+    }
+    static string? Dmy(string? v)
+    {
+        v = v?.Trim().Split(' ')[0];   // drop any time part
+        if (string.IsNullOrEmpty(v)) return null;
+        string[] fmts = { "yyyy-MM-dd", "dd-MM-yyyy", "dd-MMM-yyyy", "dd/MM/yyyy", "dd-MMM-yy", "dd/MMM/yyyy" };
+        return DateTime.TryParseExact(v, fmts, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? d.ToString("dd-MM-yyyy") : null;
+    }
+    static string? Clean(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
+    // Debits are stored negative, same as the HDFC import
+    static Txn Make(string date, string? vdate, string? desc, string? refNo, decimal? dr, decimal? cr, decimal? bal) =>
+        new(Dmy(date)!, Clean(desc), bal, cr, dr is decimal d ? -Math.Abs(d) : null, Dmy(vdate), Clean(refNo), null);
+
+    static List<HdfcParser.Account> ParseTxt(string text)
+    {
+        var acc = new HdfcParser.Account("", new(), "Other");
+        foreach (var raw in text.Split('\n'))
+        {
+            var m = TxtRow.Match(raw.TrimEnd('\r'));
+            if (!m.Success) continue;
+            var g = m.Groups;
+            acc.Rows.Add(Make(g[1].Value, g[2].Value, g[3].Value, g[4].Value, Num(g[5].Value), Num(g[6].Value), Num(g[7].Value)));
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    static List<HdfcParser.Account> ParseExcel(Stream s)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var ms = new MemoryStream(); s.CopyTo(ms); ms.Position = 0;
+        using var r = ExcelDataReader.ExcelReaderFactory.CreateReader(ms);
+        string acctNo = ""; bool inRows = false, icici = false;
+        var acc = new HdfcParser.Account("", new(), "Other");
+        string? Cell(int i) => i < r.FieldCount ? r.GetValue(i) switch
+        {
+            null => null, DateTime d => d.ToString("dd-MM-yyyy"),
+            double d => d.ToString(CultureInfo.InvariantCulture), var o => o.ToString()
+        } : null;
+
+        while (r.Read())
+        {
+            var c0 = Cell(0)?.Trim() ?? "";
+            if (c0.StartsWith("Account No", StringComparison.OrdinalIgnoreCase) ||
+                c0.StartsWith("A/C No", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int i = 1; i < r.FieldCount; i++)
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(Cell(i) ?? "", @"\d{6,}");
+                    if (m.Success) { acctNo = m.Value; break; }
+                }
+                continue;
+            }
+            if (c0.Equals("Trans Date", StringComparison.OrdinalIgnoreCase)) { inRows = true; continue; }
+            // ICICI "Detailed Statement": S.N., Tran. Id, Value Date, Transaction Date, Posted Date,
+            // Cheque/Ref No, Remarks, Withdrawal, Deposit, Balance
+            if (c0.Equals("S.N.", StringComparison.OrdinalIgnoreCase)) { inRows = icici = true; continue; }
+            if (icici)
+            {
+                if (!inRows || !int.TryParse(c0, out _) || Dmy(Cell(3)) == null) continue;
+                acc.Rows.Add(Make(Cell(3)!, Cell(2), Cell(6), Clean(Cell(5)) ?? Cell(1),
+                                  Num(Cell(7)), Num(Cell(8)), Num(Cell(9))));
+                continue;
+            }
+            if (!inRows || Dmy(c0) == null) continue;
+            acc.Rows.Add(Make(c0, Cell(1), Cell(2), Cell(3), Num(Cell(4)), Num(Cell(5)), Num(Cell(6))));
+        }
+        return acc.Rows.Count > 0 ? new() { acc with { AccountNo = acctNo, BankHint = icici ? "ICICI" : acc.BankHint } } : new();
     }
 }

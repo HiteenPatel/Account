@@ -64,13 +64,16 @@
   .acct-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap}
   .acct-head h3{margin:0}
   .acct-head .meta{color:var(--muted);font-size:13px}
-  .scroll{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:4px}
+  .scroll{border:1px solid var(--line);border-radius:4px}   /* no inner scroll bars: tables show in full */
   .bar{position:sticky;bottom:0;background:var(--ink);color:#f3efe6;padding:16px 24px;border-radius:6px;
     display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:8px}
   .bar label{color:#d6d2c6;flex-direction:row;align-items:center;text-transform:none;letter-spacing:0;font-size:13px}
   .msg{padding:12px 16px;border-radius:4px;margin-bottom:16px;font-size:13px}
   .msg.ok{background:var(--green-soft);color:var(--green)} .msg.err{background:var(--red-soft);color:var(--red)}
   .hidden{display:none}
+  table.grid th, table.grid td{border:1px solid #ddd5c4;padding:7px 10px}
+  table.grid thead th{background:#f4efe4;color:var(--ink-2, #333);position:sticky;top:0}
+  table.grid tr.grp td{background:var(--gold-soft);font-weight:600;letter-spacing:.3px}
   main.wide{max-width:none;padding:24px 20px 60px}
   main.wide td.desc{max-width:none}
   main.wide .card{padding:18px}
@@ -89,6 +92,13 @@
     <button data-tab="upload">Upload Statement</button>
     <button data-tab="report">Report</button>
   </nav>
+  <!-- Optional tabs, grouped at the right next to the SHOW tick box -->
+  <nav style="margin-left:auto">
+    <button data-tab="multi" class="extra hidden">Multiple Upload</button>
+    <button data-tab="report1" class="extra hidden">Report 1</button>
+  </nav>
+  <label title="Show Multiple Upload and Report 1" style="margin-left:-24px;align-self:center;display:flex;align-items:center;gap:4px;color:#8f93a3;font:500 10px var(--sans);letter-spacing:1px;cursor:pointer">
+    <input type="checkbox" id="showExtra" style="width:12px;height:12px;margin:0"> SHOW</label>
 </header>
 
 <main>
@@ -131,6 +141,38 @@
     <div id="preview"></div>
   </section>
 
+  <!-- MULTIPLE UPLOAD -->
+  <section id="tab-multi" class="hidden">
+    <h2>Multiple File Upload</h2>
+    <p class="sub">Add several statement files (HDFC CSV, or .txt / .xls statement downloads), check the list, then upload them together. Entries found in more than one file are imported only once. Nothing is saved until you review it and click Import. Importing deletes all previously imported transactions and replaces them with these files.</p>
+    <div id="upMsg2"></div>
+    <div class="card">
+      <label style="margin-bottom:12px">Account for files without an account number (.txt)
+        <select id="upAcct"><option value="">— auto (from the .xls in the same upload) —</option></select></label>
+      <div id="drop2" class="drop">
+        <strong>Drop the statement files here</strong>
+        <span style="color:var(--muted)">or click to choose files</span>
+        <input id="file2" type="file" accept=".csv,.txt,.psv,.xls,.xlsx" multiple class="hidden">
+      </div>
+      <div id="queue"></div>
+    </div>
+    <div id="preview2"></div>
+  </section>
+
+  <!-- REPORT 1 -->
+  <section id="tab-report1" class="hidden">
+    <div id="r1Stats" style="display:flex;gap:10px;margin-bottom:14px"></div>
+    <div class="row" style="margin-bottom:20px;align-items:center">
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600">
+        <input type="checkbox" id="r1SelAll" onchange="r1TickAll(this)"> Select all</label>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Default exchange <select id="r1Segment" onchange="loadReport1()" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)"></select></label>
+      <button class="btn gold" onclick="downloadRp1()">Download R/P CSV</button>
+    </div>
+    <div id="r1Msg"></div>
+    <div id="r1Body"></div>
+  </section>
+
   <!-- REPORT -->
   <section id="tab-report" class="hidden">
     <h2>Account Reference Report</h2>
@@ -165,8 +207,11 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
   $('#tab-banks').classList.toggle('hidden', b.dataset.tab !== 'banks');
   $('#tab-upload').classList.toggle('hidden', b.dataset.tab !== 'upload');
+  $('#tab-multi').classList.toggle('hidden', b.dataset.tab !== 'multi');
+  $('#tab-report1').classList.toggle('hidden', b.dataset.tab !== 'report1');
+  if (b.dataset.tab === 'report1') loadReport1();
   $('#tab-report').classList.toggle('hidden', b.dataset.tab !== 'report');
-  document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'report');
+  document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'report' || b.dataset.tab === 'report1');
   if (b.dataset.tab === 'banks') loadBanks();
   if (b.dataset.tab === 'report') loadReport();
 });
@@ -284,8 +329,8 @@ async function downloadRp(){
     for (const t of g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)))) {
       seen.add(txKey(t));
       const pay = !!(t.credit || 0);   // shown in grid Debit column -> P
-      // Col 2: statement bank's Account Name (receiver); col 4: Reference No; col 7: group bank's Account Code (payer)
-      lines.push([dmy(t.bookDate), an(t.stmtAccount), q((t.description || '').trim()), q(t.referenceNo || ''), +amtOf(t).toFixed(2),
+      // Col 2: statement bank's Account Name (receiver); col 4: last 6 characters of Reference No; col 7: group bank's Account Code (payer)
+      lines.push([dmy(t.bookDate), an(t.stmtAccount), q((t.description || '').trim()), q((t.referenceNo || '').trim().slice(-6)), +amtOf(t).toFixed(2),
                   segOf(g), ac(g.accountNo), pay ? 'P' : 'R', '', '', '', '', '', '', stamp].join(','));
     }
   }
@@ -309,6 +354,7 @@ const jvSeg = {};   // accountNo -> exchange chosen on that group
 const segOptions = (sel, blank) => `<option value="">${esc(blank)}</option>` +
   EXCHANGES.map(x => `<option${x === sel ? ' selected' : ''}>${x}</option>`).join('');
 $('#jvSegment').innerHTML = segOptions('', '— choose —');
+$('#r1Segment').innerHTML = segOptions('', '— choose —');
 
 // Group / row selection for the JV: keys of ticked rows (nothing selected at start)
 const jvPick = new Set();
@@ -372,6 +418,10 @@ async function loadBanks(){
     <td>${esc(b.accountCode)}</td><td>${esc(b.accountName)}</td>
     <td><button class="btn ghost" style="padding:5px 12px" onclick="editBank(${b.bankId})">Edit</button></td></tr>`).join('')
     : '<tr><td colspan="6">No accounts yet.</td></tr>';
+  const sel = $('#upAcct'), keep = sel.value;
+  sel.innerHTML = '<option value="">— auto (from the .xls in the same upload) —</option>' +
+    banks.map(b => `<option value="${esc(b.accountNo)}">${esc(b.bankName)} · ${esc(b.accountNo)}</option>`).join('');
+  sel.value = keep;
 }
 function editBank(id){
   const b = banks.find(x => x.bankId === id), tr = document.querySelector(`#bankRows tr[data-id="${id}"]`);
@@ -401,22 +451,168 @@ $('#bankForm').onsubmit = async e => {
   else msg('#bankMsg', d.error || 'Could not add account.');
 };
 
+// ---- SHOW tick box: reveals the Multiple Upload and Report 1 tabs ----
+function applyShowExtra(){
+  const on = $('#showExtra').checked;
+  document.querySelectorAll('nav button.extra').forEach(b => b.classList.toggle('hidden', !on));
+  // If an extra tab is open while hiding, go back to Bank Master
+  const active = document.querySelector('nav button.active');
+  if (!on && active?.classList.contains('extra')) document.querySelector('nav button[data-tab="banks"]').click();
+  try { localStorage.setItem('showExtra', on ? '1' : '0'); } catch {}
+}
+try { $('#showExtra').checked = localStorage.getItem('showExtra') === '1'; } catch {}
+$('#showExtra').onchange = applyShowExtra;
+applyShowExtra();
+
+// ---- Report 1: repeated reference numbers ----
+async function loadReport1(){
+  msg('#r1Msg',''); $('#r1Stats').innerHTML = ''; $('#r1Body').innerHTML = '<div class="card">Loading…</div>';
+  const r = await fetch('/api/report/repeated-refs');
+  const groups = await r.json().catch(() => null);
+  if (!r.ok || !groups){ $('#r1Body').innerHTML = ''; return msg('#r1Msg', 'Could not load Report 1.'); }
+  if (!groups.length){ $('#r1Body').innerHTML = '<div class="card">No reference number appears more than once.</div>'; return; }
+  r1Groups = groups;
+  const box = (k, v) => `<div style="border:1px solid var(--line);border-radius:4px;padding:6px 12px;background:#fff">
+    <div style="font:600 10px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--muted)">${k}</div>
+    <div style="font:600 16px var(--sans)">${v}</div></div>`;
+  $('#r1Stats').innerHTML = box('Total references', groups.length) +
+                            box('Transactions', groups.reduce((n, g) => n + g.count, 0));
+  [...r1Pick].forEach(k => { if (!groups.some(g => g.referenceNo === k)) r1Pick.delete(k); });
+  $('#r1Body').innerHTML = `
+    <div class="card"><div class="scroll"><table class="grid"><thead><tr><th>#</th>
+      <th>Bank</th><th>Account</th><th>Book date</th><th>Description</th>
+      <th class="num">Credit</th><th class="num">Debit</th><th>Branch</th></tr></thead><tbody>
+    ${groups.map(g => `<tr class="grp"><td colspan="8"><div style="display:flex;align-items:center;gap:12px">
+      <input type="checkbox" class="r1Grp" data-ref="${esc(g.referenceNo)}" ${r1Pick.has(g.referenceNo) ? 'checked' : ''}
+        onchange="this.checked ? r1Pick.add(this.dataset.ref) : r1Pick.delete(this.dataset.ref); r1SyncAll()">
+      <span>Reference No: ${esc(g.referenceNo)}</span>
+      <select title="Exchange for this reference" style="margin-left:auto;font:12px var(--sans);padding:3px 6px"
+        onchange="r1Seg[this.dataset.ref] = this.value" data-ref="${esc(g.referenceNo)}">
+        ${segOptions(r1Seg[g.referenceNo] || '', `Default${$('#r1Segment').value ? ' (' + $('#r1Segment').value + ')' : ''}`)}</select>
+      </div></td></tr>` +
+      g.rows.map((t, i) => `<tr>
+      <td class="num">${i + 1}</td><td>${esc(t.bankName)}</td><td style="white-space:nowrap">${esc(t.accountNo)}</td>
+      <td style="white-space:nowrap">${esc(t.bookDate)}</td><td class="desc">${esc(t.description)}</td>
+      <td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td><td>${esc(t.branch)}</td></tr>`).join('')).join('')}
+    </tbody></table></div></div>`;
+  r1SyncAll();
+}
+
+// Report 1 selection (by reference) and exchange per reference
+let r1Groups = [];
+const r1Pick = new Set(), r1Seg = {};
+function r1TickAll(cb){ r1Groups.forEach(g => cb.checked ? r1Pick.add(g.referenceNo) : r1Pick.delete(g.referenceNo));
+  document.querySelectorAll('.r1Grp').forEach(x => x.checked = cb.checked); }
+function r1SyncAll(){ $('#r1SelAll').checked = r1Groups.length > 0 && r1Groups.every(g => r1Pick.has(g.referenceNo)); }
+
+// R/P CSV from Report 1, same layout as the Report's R/P file:
+// BOOKDATE, receiver Account Name, NARRATION, last 6 of Reference No, AMT, EXCHANGE, payer Account Code, P, ..., stamp
+// In each reference, a credit is paired with a debit of the same amount in another account
+// (credit account = receiver, debit account = payer).
+async function downloadRp1(){
+  const sel = r1Groups.filter(g => r1Pick.has(g.referenceNo));
+  if (!sel.length) return alert('Tick one or more references first.');
+  const segOf = g => r1Seg[g.referenceNo] || $('#r1Segment').value;
+  const noSeg = sel.filter(g => !segOf(g));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => g.referenceNo).join(', '));
+  const list = await (await fetch('/api/banks')).json();
+  const name = Object.fromEntries(list.map(b => [b.accountNo, b.accountName]));
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const missing = new Set();
+  const from = (m, what) => no => { if (!m[no]) missing.add(`${no} (Account ${what})`); return q((m[no] || no).trim()); };
+  const an = from(name, 'Name'), ac = from(code, 'Code');
+  const stamp = '04/12/2020 23:31';   // fixed value required in the last column
+  const lines = [], refs = [], unpaired = [];
+  for (const g of sel) {
+    const debits = g.rows.filter(t => t.debit), used = new Set();
+    let made = 0;
+    for (const c of g.rows.filter(t => t.credit)) {
+      const d = debits.find(d => !used.has(d) && d.accountNo !== c.accountNo &&
+                                 Math.abs(d.debit).toFixed(2) === Math.abs(c.credit).toFixed(2));
+      if (!d) continue;
+      used.add(d); made++;
+      lines.push([dmy(c.bookDate), an(c.accountNo), q((c.description || '').trim()), q(g.referenceNo.trim().slice(-6)),
+                  +Math.abs(c.credit).toFixed(2), segOf(g), ac(d.accountNo), 'P', '', '', '', '', '', '', stamp].join(','));
+    }
+    if (made) refs.push(g.referenceNo); else unpaired.push(g.referenceNo);
+  }
+  if (!lines.length) return alert('No credit/debit pair between two accounts in the selected references.');
+  if (missing.size) return alert(`File not created.\n\nAdd these in Bank Master first:\n${[...missing].join('\n')}`);
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob),
+    download: `RP ${new Date().toISOString().slice(0,10)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+  if (unpaired.length) alert(`Not in the file (no matching credit and debit between two accounts):\n${unpaired.join('\n')}`);
+  // Same as the Report: exported references move out of the reports
+  const res = await fetch('/api/exported', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(refs)});
+  if (!res.ok) return alert('File created, but saving the exported entries failed. They will still show in the reports.');
+  refs.forEach(r => r1Pick.delete(r));
+  loadReport1();
+}
+
 // ---- Upload & preview ----
 let current = null;
+// Which tab's message/preview area is in use: single upload or multiple upload
+let PV = '#preview', MS = '#upMsg';
+const useSingle = () => { PV = '#preview'; MS = '#upMsg'; };
+const useMulti  = () => { PV = '#preview2'; MS = '#upMsg2'; };
+
+// Single-file uploader (original)
 const drop = $('#drop'), fileInput = $('#file');
 drop.onclick = () => fileInput.click();
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
-fileInput.onchange = () => fileInput.files[0] && upload(fileInput.files[0]);
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) { useSingle(); upload([e.dataTransfer.files[0]]); } };
+fileInput.onchange = () => { if (fileInput.files[0]) { useSingle(); upload([fileInput.files[0]]); } fileInput.value = ''; };
 
-async function upload(file){
-  msg('#upMsg',''); $('#preview').innerHTML = '<div class="card">Reading statement…</div>';
-  const fd = new FormData(); fd.append('file', file);
+// Multiple-file uploader
+const drop2 = $('#drop2'), fileInput2 = $('#file2');
+drop2.onclick = () => fileInput2.click();
+drop2.ondragover = e => { e.preventDefault(); drop2.classList.add('over'); };
+drop2.ondragleave = () => drop2.classList.remove('over');
+drop2.ondrop = e => { e.preventDefault(); drop2.classList.remove('over'); addFiles(e.dataTransfer.files); };
+fileInput2.onchange = () => { addFiles(fileInput2.files); fileInput2.value = ''; };
+
+// ---- File queue: collect several files, review, then preview them together ----
+let queue = [];
+const okExt = /\.(csv|txt|psv|xls|xlsx)$/i;
+const fileKey = f => f.name + '|' + f.size + '|' + f.lastModified;
+function addFiles(list){
+  useMulti();
+  const bad = [];
+  [...list].forEach(f => {
+    if (!okExt.test(f.name)) return bad.push(f.name);
+    if (!queue.some(q => fileKey(q) === fileKey(f))) queue.push(f);   // same file twice is added once
+  });
+  msg(MS, bad.length ? `Not a supported statement file: ${bad.join(', ')}` : '');
+  renderQueue();
+}
+function removeFile(i){ queue.splice(i, 1); renderQueue(); }
+function clearQueue(){ queue = []; renderQueue(); }
+function renderQueue(){
+  const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
+  $('#queue').innerHTML = !queue.length ? '' : `
+    <table style="margin-top:14px"><thead><tr><th>#</th><th>File</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>
+    ${queue.map((f, i) => `<tr><td>${i + 1}</td><td>${esc(f.name)}</td>
+      <td>${esc(f.name.split('.').pop().toUpperCase())}</td><td class="num">${kb(f.size)}</td>
+      <td><button class="btn ghost" style="padding:4px 10px" onclick="removeFile(${i})">Remove</button></td></tr>`).join('')}
+    </tbody></table>
+    <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px">
+      <button class="btn ghost" onclick="clearQueue()">Clear all</button>
+      <button class="btn ghost" onclick="fileInput2.click()">+ Add more files</button>
+      <button class="btn gold" onclick="useMulti(); upload(queue)">Upload ${queue.length} file${queue.length > 1 ? 's' : ''} &amp; preview</button>
+    </div>`;
+}
+
+async function upload(files){
+  if (!files.length) return msg(MS, 'Add at least one file.');
+  msg(MS,''); $(PV).innerHTML = '<div class="card">Reading statements…</div>';
+  const fd = new FormData(); files.forEach(f => fd.append('files', f)); fd.append('accountNo', $('#upAcct').value);
   const r = await fetch('/api/preview',{method:'POST',body:fd});
   const d = await r.json().catch(()=>({}));
   fileInput.value = '';
-  if (!r.ok){ $('#preview').innerHTML=''; return msg('#upMsg', d.error || d.detail || 'Could not read file.'); }
+  if (!r.ok){ $(PV).innerHTML=''; return msg(MS, d.error || d.detail || 'Could not read file.'); }
   current = d; render();
 }
 
@@ -428,7 +624,8 @@ function render(){
 
   const isBal = t => /^(Opening|Closing) Balance$/i.test(t.description||'');
   let html = `<div class="summary">
-    <div class="stat"><div class="k">File</div><div class="v" style="font-size:16px">${esc(current.fileName)}</div></div>
+    <div class="stat"><div class="k">File${current.fileCount>1?'s ('+current.fileCount+')':''}</div><div class="v" style="font-size:16px">${esc(current.fileName)}</div></div>
+    <div class="stat"><div class="k">Repeated across files</div><div class="v" style="color:var(--muted)">${current.repeated||0}</div></div>
     <div class="stat"><div class="k">Accounts</div><div class="v">${accts.length}</div></div>
     <div class="stat"><div class="k">New rows</div><div class="v cr">${newRows}</div></div>
     <div class="stat"><div class="k">Already imported</div><div class="v" style="color:var(--muted)">${dups}</div></div>
@@ -456,26 +653,26 @@ function render(){
   html += `<div class="bar">
     <div>${newRows ? `<strong>${newRows}</strong> new transaction(s) ready to import.` : 'Everything in this file is already imported.'}</div>
     <div class="row" style="align-items:center">
-      ${unknown ? `<label><input type="checkbox" id="addMissing" checked> Add ${unknown} new account(s) to Bank Master as HDFC</label>` : ''}
+      ${unknown ? `<label><input type="checkbox" id="addMissing" checked> Add ${unknown} new account(s) to Bank Master</label>` : ''}
       <button class="btn ghost" style="color:#d6d2c6;border-color:#4a5468" onclick="cancelPreview()">Cancel</button>
       <button class="btn gold" id="applyBtn" ${newRows?'':'disabled'} onclick="applyImport()">Import ${newRows} rows</button>
     </div></div>`;
-  $('#preview').innerHTML = html;
+  $(PV).innerHTML = html;
 }
 
-function cancelPreview(){ current=null; $('#preview').innerHTML=''; msg('#upMsg',''); }
+function cancelPreview(){ current=null; $(PV).innerHTML=''; msg(MS,''); }
 
 async function applyImport(){
   if (!confirm('This will DELETE all existing transactions and import only this file. Continue?')) return;
   const add = $('#addMissing')?.checked ?? false;
   const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: add,
-    accounts: current.accounts.map(a => ({ accountNo: a.accountNo, rows: a.rows.filter(t=>!t.duplicate) }))
+    accounts: current.accounts.map(a => ({ accountNo: a.accountNo, bankName: a.bankHint, rows: a.rows.filter(t=>!t.duplicate) }))
                               .filter(a => a.rows.length) };
   $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
   const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
-  if (r.ok){ cancelPreview(); msg('#upMsg',`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.`,true); }
-  else { msg('#upMsg', d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
+  if (r.ok){ cancelPreview(); clearQueue(); msg(MS,`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.`,true); }
+  else { msg(MS, d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
 }
 
 loadBanks();

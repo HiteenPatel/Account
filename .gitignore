@@ -6,3 +6,7 @@ AccountsWeb/appsettings.json
 # bank data
 *.csv
 *.CSV
+*.txt
+*.xls
+*.xlsx
+*.psv
