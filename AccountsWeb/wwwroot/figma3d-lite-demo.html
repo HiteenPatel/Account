@@ -1,0 +1,1176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts · Bank Ledger</title>
+<style>
+  :root{
+    --ink:#0f172a; --ink-2:#475569; --muted:#94a3b8;
+    --paper:#fafcfb; --card:#ffffff; --line:#e2e8f0;
+    --gold:#059669; --gold-soft:#ecfdf5;
+    --green:#15803d; --green-soft:#dcfce7;
+    --red:#dc2626; --red-soft:#fef2f2;
+    --serif:"Inter","Segoe UI",system-ui,sans-serif;
+    --sans:"Inter","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1000px 500px at 90% -10%,#effcf5,transparent 60%),var(--paper);background-attachment:fixed;min-height:100vh;color:var(--ink);font:14px/1.55 var(--sans)}
+  header{position:sticky;top:0;z-index:20;background:linear-gradient(120deg,#064e3b,#047857 60%,#10b981);color:#fff;box-shadow:0 6px 24px rgba(6,78,59,.25);
+    padding:14px 40px;display:flex;align-items:center;gap:40px}
+  header h1{font:700 20px var(--sans);margin:0;letter-spacing:-.3px}
+  header h1 span{color:#a7f3d0}
+  /* Tabs: a frosted pill bar with pill buttons; the active tab is a raised white pill */
+  nav{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(255,255,255,.10);
+    border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.12);backdrop-filter:blur(6px)}
+  nav:not(:has(button:not(.hidden))){display:none}
+  nav button{position:relative;width:150px;text-align:center;white-space:nowrap;background:none;border:0;color:#d1fae5;font:500 13px var(--sans);letter-spacing:.2px;
+    padding:7px 18px;cursor:pointer;border-radius:999px;transition:background .2s,color .2s,box-shadow .2s,transform .15s}
+  nav button:hover{background:rgba(255,255,255,.14);color:#fff}
+  nav button:active{transform:scale(.97)}
+  nav button:focus-visible{outline:2px solid #a7f3d0;outline-offset:2px}
+  nav button.active{background:#fff;color:#065f46;font-weight:600;
+    box-shadow:0 4px 14px rgba(0,0,0,.18),0 0 0 1px rgba(255,255,255,.6)}
+  nav button.active::after{content:"";position:absolute;left:50%;bottom:3px;width:16px;height:2px;margin-left:-8px;
+    border-radius:2px;background:linear-gradient(90deg,#10b981,#34d399)}
+  main{max-width:none;margin:0;padding:24px 24px 60px}
+  h2{font:800 26px var(--sans);margin:0 0 4px;letter-spacing:-.5px;display:inline-flex;align-items:center;gap:12px;
+    background:linear-gradient(90deg,#065f46,#059669 45%,#0d9488 75%,#0284c7);-webkit-background-clip:text;background-clip:text;color:transparent}
+  h2::before{content:"";width:6px;height:26px;border-radius:4px;background:linear-gradient(180deg,#34d399,#0d9488,#0284c7);
+    box-shadow:0 2px 8px rgba(13,148,136,.35)}
+  .sub{color:#0f766e;margin:0 0 24px;font-weight:500;opacity:.85}
+  h2 + .sub{padding-left:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px;margin-bottom:24px;
+    box-shadow:0 1px 2px rgba(6,78,59,.04),0 8px 24px rgba(6,78,59,.06);transition:box-shadow .2s}
+  .card h3{font:600 16px var(--sans);margin:0 0 16px}
+  .row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+  label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:500;color:var(--ink-2)}
+  input[type=text],select{border:1px solid var(--line);background:#fff;border-radius:8px;padding:9px 12px;
+    font:14px var(--sans);min-width:240px;color:var(--ink)}
+  input:focus,select:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-soft)}
+  .btn{background:var(--ink);color:#fff;border:0;border-radius:8px;padding:10px 18px;font:600 13px var(--sans);
+    cursor:pointer;transition:.15s}
+  .btn:hover{background:#1e293b}
+  .btn.gold{background:linear-gradient(135deg,#10b981,#047857);box-shadow:0 4px 12px rgba(5,150,105,.25)} .btn.gold:hover{filter:brightness(1.08);transform:translateY(-1px);box-shadow:0 8px 20px rgba(5,150,105,.35)}
+  .btn.ghost{background:#fff;color:var(--ink-2);border:1px solid var(--line)}
+  .btn.ghost:hover{background:#f1f5f9}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.35}
+  th{text-align:left;font:600 12px var(--sans);color:#000;
+    padding:6px 10px;border-bottom:1px solid var(--line);background:#f8fafc;position:sticky;top:0}
+  td{padding:4px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top;color:#000}
+  tbody tr:hover{background:#f8fafc}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td.desc{max-width:none;word-break:break-word;color:#000}
+  tr.dup td{color:#cbd5e1;text-decoration:line-through}
+  tr.bal td{background:#f8fafc;font-style:italic}
+  .cr{color:var(--green)} .dr{color:var(--red)}
+  .pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600}
+  .pill.new{background:var(--green-soft);color:var(--green)}
+  .pill.dup{background:#f1f5f9;color:var(--muted)}
+  .pill.warn{background:var(--red-soft);color:var(--red)}
+  .pill.ok{background:var(--gold-soft);color:var(--gold)}
+  .drop{border:1.5px dashed #cbd5e1;border-radius:12px;padding:36px;text-align:center;background:#fff;cursor:pointer;transition:.15s}
+  .drop:hover,.drop.over{border-color:var(--gold);background:var(--gold-soft)}
+  .drop strong{font:600 16px var(--sans);display:block;margin-bottom:4px}
+  .summary{display:flex;gap:16px;margin:0 0 20px;flex-wrap:wrap}
+  .stat{flex:1;min-width:160px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .stat .k{font-size:12px;font-weight:500;color:var(--muted)}
+  .stat .v{font:700 24px var(--sans);margin-top:2px;color:#047857}
+  /* Colourful summary cards: soft tinted background, coloured top edge and value */
+  .stat[class*=" c-"]{border:0;border-top:4px solid var(--c);background:linear-gradient(160deg,var(--bg),#fff 85%);
+    box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 16px var(--sh);transition:transform .15s}
+  .stat[class*=" c-"]:hover{transform:translateY(-2px)}
+  .stat[class*=" c-"] .k{color:var(--c);font-weight:600}
+  .stat[class*=" c-"] .v{color:var(--c)}
+  .c-amber{--c:#d97706;--bg:#fef3c7;--sh:rgba(217,119,6,.12)}
+  .c-blue {--c:#2563eb;--bg:#dbeafe;--sh:rgba(37,99,235,.12)}
+  .c-green{--c:#059669;--bg:#d1fae5;--sh:rgba(5,150,105,.12)}
+  .c-slate{--c:#475569;--bg:#e2e8f0;--sh:rgba(71,85,105,.12)}
+  .c-teal {--c:#0d9488;--bg:#ccfbf1;--sh:rgba(13,148,136,.12)}
+  .c-rose {--c:#e11d48;--bg:#ffe4e6;--sh:rgba(225,29,72,.12)}
+  .stat{border-top:3px solid #10b981}
+  .acct-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap}
+  .acct-head h3{margin:0}
+  .acct-head .meta{color:var(--muted);font-size:13px}
+  .scroll{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .bar{position:sticky;bottom:12px;background:#fff;color:var(--ink);padding:14px 20px;border-radius:12px;
+    border:1px solid var(--line);box-shadow:0 8px 24px rgba(15,23,42,.08);
+    display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:8px}
+  .bar label{color:var(--ink-2);flex-direction:row;align-items:center;font-size:13px}
+  .msg{padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px}
+  .msg.ok{background:var(--green-soft);color:var(--green)} .msg.err{background:var(--red-soft);color:var(--red)}
+  .hidden{display:none}
+  table.grid th, table.grid td{border:1px solid var(--line);padding:3px 8px;line-height:1.35}
+  table.grid thead th{background:#f8fafc;color:var(--ink-2);position:sticky;top:0}
+  table.grid tr.grp td{background:#ecfdf3;font-weight:600;color:#000}
+  table.grid tr.grp td :not(select):not(option):not(input){color:#000}
+  main.wide{max-width:none;padding:24px 20px 60px}
+  main.wide td.desc{max-width:none}
+  main.wide .card{padding:18px}
+  #report table{border:1px solid var(--line)}
+  #report td,#report th{border:1px solid var(--line)}
+  #report tr.refhead td{background:#ecfdf3;color:#000;font-weight:600}
+  #report tr.refhead td :not(select):not(option):not(input){color:#000}
+  #report tr.refsub td{background:#f8fafc;font-weight:600;color:#000}
+  #report tbody tr:hover{background:var(--gold-soft)}
+  input[type=checkbox]{accent-color:var(--gold)}
+  /* ---- Grid: clean, elegant, compact ---- */
+  table.grid,#report table{border-collapse:separate;border-spacing:0;border:1px solid #d9e7df;border-radius:12px;
+    overflow:clip;background:#fff;box-shadow:0 1px 2px rgba(6,78,59,.05),0 6px 18px rgba(6,78,59,.06)}
+  table.grid th,table.grid td,#report td,#report th{border:0;border-bottom:1px solid #edf3ef}
+  table.grid td+td,table.grid th+th,#report td+td,#report th+th{border-left:1px solid #f1f5f3}
+  table.grid thead th,#report thead th{background:linear-gradient(#f7fbf9,#eef6f1);color:#14532d;font:600 11.5px var(--sans);
+    letter-spacing:.4px;text-transform:uppercase;padding:7px 10px;border-bottom:1px solid #d9e7df}
+  table.grid tbody tr:not(.grp):nth-child(even) td,#report tbody tr:not(.refhead):not(.refsub):nth-child(even) td{background:#fbfdfc}
+  table.grid tbody tr:not(.grp):hover td,#report tbody tr:not(.refhead):not(.refsub):hover td{background:#f0fdf4}
+  table.grid tr.grp td,#report tr.refhead td{border-top:1px solid #c6f0d5;border-bottom:1px solid #c6f0d5;letter-spacing:.2px}
+  table.grid tr.grp td:first-child,#report tr.refhead td:first-child{box-shadow:inset 3px 0 0 #16a34a}
+  /* Group heading rows: same green-teal-blue colours as the page titles */
+  table.grid tr.grp,#report tr.refhead{background:linear-gradient(90deg,#d1fae5,#ccfbf1 45%,#e0f2fe)}
+  table.grid tr.grp td,#report tr.refhead td{background:transparent !important;border-top:1px solid #a7f3d0;border-bottom:1px solid #bae6fd}
+  table.grid tr.grp td :not(select):not(option):not(input),#report tr.refhead td :not(select):not(option):not(input),
+  table.grid tr.grp td,#report tr.refhead td{color:#065f46}
+  table.grid tr.grp td:first-child,#report tr.refhead td:first-child{box-shadow:inset 5px 0 0 #0d9488}
+  table.grid tbody tr:last-child td,#report tbody tr:last-child td{border-bottom:0}
+  table.grid td.num,#report td.num{font-variant-numeric:tabular-nums}
+  /* ---- Batches: side by side ---- */
+  .bt-split{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
+  @media (max-width:1000px){.bt-split{grid-template-columns:1fr}}
+  .bt-split .card{padding:0;overflow:clip;margin-bottom:0}
+  .bt-split .card.bt-detail{overflow:visible}
+  .bt-detail .bt-bar{border-radius:12px 12px 0 0}
+  .bt-detail table.grid{border-radius:0 0 12px 12px}
+  /* Multi-select dropdown with search */
+  .ms{position:relative;display:inline-block}
+  .ms-btn{width:190px;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #cfe3d8;background:#fff;
+    border-radius:8px;padding:6px 10px;font:500 13px var(--sans);color:#000;cursor:pointer;transition:.15s}
+  .ms-btn #bVoucherLbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ms-btn:hover,.ms.open .ms-btn{border-color:#10b981;box-shadow:0 0 0 3px #ecfdf5}
+  .ms-btn .car{color:#059669;font-size:10px;transition:transform .15s}
+  .ms.open .ms-btn .car{transform:rotate(180deg)}
+  .ms-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:50;width:280px;background:#fff;border:1px solid #d9e7df;border-radius:12px;
+    box-shadow:0 16px 40px rgba(6,78,59,.20);overflow:hidden}
+  .ms-pop.hidden{display:none}
+  .ms-search{padding:10px 10px 6px;background:linear-gradient(#f7fbf9,#fff)}
+  .ms-search input[type=text]{width:100%;min-width:0;padding:7px 12px;font:13px var(--sans);border:1px solid #cfe3d8;border-radius:999px;background:#fff}
+  .ms-acts{display:flex;justify-content:space-between;align-items:center;padding:4px 14px 8px;font-size:12px;color:var(--muted);
+    border-bottom:1px solid #edf3ef;background:#fff}
+  .ms-acts a{color:#059669;cursor:pointer;font-weight:600;text-decoration:none}
+  .ms-acts a:hover{text-decoration:underline}
+  .ms-list{max-height:280px;overflow:auto;padding:6px}
+  .ms-list label{display:flex;flex-direction:row;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;font:500 13px var(--sans);
+    color:#000;text-transform:none;letter-spacing:0;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ms-list label:hover{background:#f0fdf4}
+  .ms-list label:has(input:checked){background:#ecfdf5;color:#065f46;font-weight:600}
+  .ms-list input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:#059669}
+  .ms-empty{padding:14px;text-align:center;color:var(--muted);font-size:12px}
+  .bt-list{position:sticky;top:80px;max-height:calc(100vh - 100px);overflow:auto !important}
+  .bt-list table.grid{border:0;border-radius:0;box-shadow:none}
+  .bt-row{cursor:pointer}
+  .bt-row.sel td{background:#f0fdf4 !important;font-weight:600}
+  .bt-row.sel td:first-child{box-shadow:inset 4px 0 0 #059669}
+  .bt-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg,#f7fbf9,#fff)}
+  .bt-bar h3{color:#065f46}
+  label.inline{flex-direction:row;align-items:center;gap:10px;white-space:nowrap}
+  .row:has(label.inline){align-items:center}
+  .bt-vno{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#065f46}
+  /* Multi-select dropdown with search */
+  .bt-reftabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px 0}
+  .bt-reftabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font:600 12px var(--sans);cursor:pointer;
+    font-variant-numeric:tabular-nums;transition:.15s}
+  .bt-reftabs button:hover{border-color:#86efac;background:#f0fdf4}
+  .bt-reftabs button.on{background:#065f46;border-color:#065f46;color:#fff;box-shadow:0 2px 8px rgba(6,95,70,.25)}
+  .bt-tools{display:flex;gap:8px;align-items:center}
+  .bt-tools.hidden{display:none}
+  .bt-tools select{min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:8px;font:13px var(--sans)}
+  .bt-detail #batchEntries > .sub{margin:10px 14px}
+  .bt-detail table.grid{border:0;border-radius:0;box-shadow:none}
+  /* ---- Bank Master ---- */
+  .bm-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap}
+  .bm-stats{display:flex;gap:12px}
+  .bm-stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 18px;min-width:110px;
+    font-size:12px;color:var(--muted);box-shadow:0 1px 2px rgba(6,78,59,.04)}
+  .bm-stat span{display:block;font:700 22px var(--sans);color:#047857;line-height:1.2}
+  .bm-stat.warn span{color:#d97706}
+  .bm-layout{display:grid;grid-template-columns:340px 1fr;gap:24px;align-items:start}
+  @media (max-width:1000px){.bm-layout{grid-template-columns:1fr}}
+  .bm-form{position:sticky;top:90px}
+  .bm-form form{display:flex;flex-direction:column;gap:14px}
+  .bm-form input[type=text]{min-width:0;width:100%}
+  .bm-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .bm-toolbar input{min-width:280px;border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:13px var(--sans);background:#f8fafc}
+  .bm-toolbar input:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-soft);background:#fff}
+  .bm-table th{padding:6px 14px;background:#f8faf9}
+  .bm-table td{padding:4px 14px;vertical-align:middle;border-bottom:1px solid #f1f5f4}
+  .bm-table tbody tr:last-child td{border-bottom:0}
+  .bm-table tbody tr:hover{background:#f6fbf8}
+  .bm-tabs{display:flex;flex-wrap:wrap;gap:6px}
+  .bm-tabs button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+    font:500 12.5px var(--sans);padding:4px 12px 4px 6px;border-radius:999px;cursor:pointer;transition:.15s}
+  .bm-tabs button:first-child{padding-left:12px}
+  .bm-tabs button:hover{border-color:#86efac;background:#f0fdf4;color:#000}
+  .bm-tabs button.on{background:#065f46;border-color:#065f46;color:#fff;box-shadow:0 2px 8px rgba(6,95,70,.25)}
+  .bm-tabs button i{font-style:normal;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;color:#fff}
+  .bm-tabs button i svg{width:11px;height:11px}
+  .bm-tabs button i.logo{background:#fff;border:1px solid var(--line)}
+  .bm-tabs button i.logo img{width:13px;height:13px;object-fit:contain}
+  .bm-tabs button span{font-size:11px;font-weight:600;background:#f1f5f9;color:#475569;border-radius:999px;padding:0 7px}
+  .bm-tabs button.on span{background:rgba(255,255,255,.2);color:#fff}
+  .bm-id{color:var(--muted);font-variant-numeric:tabular-nums}
+  .bm-bank{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+  .bm-bank i{font-style:normal;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:700;
+    color:#fff;background:linear-gradient(135deg,#10b981,#047857)}
+  .bm-bank i.logo{background:#fff;border:1px solid var(--line);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .bm-bank i.logo img{width:16px;height:16px;object-fit:contain;border-radius:3px}
+  .bm-no{font-family:Consolas,"Cascadia Mono",monospace;letter-spacing:.5px;color:var(--ink)}
+  .bm-missing{color:#d97706;font-size:12px;font-style:italic}
+  .bm-edit{padding:2px 10px;font-size:12px;opacity:.6;transition:opacity .15s}
+  .bm-table tr:hover .bm-edit{opacity:1}
+  .bm-table input[type=text]{min-width:0;width:100%;padding:3px 8px}
+  .bm-empty{text-align:center;color:var(--muted);padding:40px !important}
+</style>
+<style id="glass-dashboard">
+  /* ===== DEMO: Glass dashboard theme (overrides) ===== */
+  body{background:radial-gradient(1100px 600px at 0% -10%,#a7f3d0,transparent 55%),radial-gradient(1000px 600px at 100% 0%,#bae6fd,transparent 55%),
+    radial-gradient(900px 600px at 50% 110%,#ccfbf1,transparent 60%),#f0fdf9 fixed}
+  header{background:rgba(255,255,255,.55);backdrop-filter:blur(18px) saturate(170%);color:#065f46;border-bottom:1px solid rgba(255,255,255,.9);box-shadow:0 10px 30px rgba(6,78,59,.10)}
+  header h1{background:linear-gradient(90deg,#065f46,#059669,#0284c7);-webkit-background-clip:text;background-clip:text;color:transparent}
+  header h1 span{-webkit-text-fill-color:#0d9488}
+  nav{background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.9);box-shadow:inset 0 1px 2px rgba(6,78,59,.08)}
+  nav button{color:#0f766e} nav button:hover{background:rgba(16,185,129,.12);color:#065f46}
+  nav button.active{background:linear-gradient(135deg,#10b981,#047857);color:#fff;box-shadow:0 8px 20px rgba(5,150,105,.35)}
+  nav button.active::after{background:rgba(255,255,255,.7)}
+  .card,.bar,.drop,.bt-split .card{background:rgba(255,255,255,.68) !important;backdrop-filter:blur(16px) saturate(160%);
+    border:1px solid rgba(255,255,255,.95) !important;border-radius:18px !important;
+    box-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 14px 40px rgba(6,78,59,.10) !important;transition:transform .2s,box-shadow .2s}
+  .card:hover{box-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 20px 50px rgba(6,78,59,.15) !important}
+  /* stat cards become colourful gradient KPI tiles */
+  .stat{border:0 !important;border-radius:16px !important;color:#fff;position:relative;overflow:hidden;
+    background:linear-gradient(135deg,#065f46,#10b981) !important;box-shadow:0 12px 28px rgba(5,150,105,.30) !important;transition:transform .2s}
+  .stat:hover{transform:translateY(-3px)}
+  .stat::after{content:"";position:absolute;right:-30px;top:-30px;width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.15)}
+  .stat .k,.stat .v,.stat[class*=" c-"] .k,.stat[class*=" c-"] .v{color:#fff !important}
+  .stat .k{opacity:.9;font-weight:600}.stat .v{font-weight:800}
+  .stat.c-amber{background:linear-gradient(135deg,#b45309,#fbbf24) !important;box-shadow:0 12px 28px rgba(217,119,6,.3) !important}
+  .stat.c-blue{background:linear-gradient(135deg,#1d4ed8,#60a5fa) !important;box-shadow:0 12px 28px rgba(37,99,235,.3) !important}
+  .stat.c-green{background:linear-gradient(135deg,#15803d,#84cc16) !important}
+  .stat.c-slate{background:linear-gradient(135deg,#334155,#94a3b8) !important;box-shadow:0 12px 28px rgba(51,65,85,.3) !important}
+  .stat.c-teal{background:linear-gradient(135deg,#0f766e,#22d3ee) !important;box-shadow:0 12px 28px rgba(13,148,136,.3) !important}
+  .stat.c-rose{background:linear-gradient(135deg,#be123c,#fb7185) !important;box-shadow:0 12px 28px rgba(225,29,72,.3) !important}
+  input[type=text],select{background:rgba(255,255,255,.8);border:1px solid #d1fae5;border-radius:12px}
+  .btn{border-radius:12px}
+  .btn.gold{background:linear-gradient(135deg,#10b981,#047857);box-shadow:0 8px 20px rgba(5,150,105,.35)}
+  .btn.ghost{background:rgba(255,255,255,.7);border:1px solid #d1fae5}
+  table.grid,#report table{background:rgba(255,255,255,.75) !important;border:1px solid rgba(255,255,255,.95) !important;border-radius:16px !important;
+    box-shadow:0 12px 32px rgba(6,78,59,.08) !important}
+  table.grid thead th,#report thead th,th{background:rgba(240,253,244,.92) !important;backdrop-filter:blur(8px);color:#065f46 !important}
+  table.grid tbody tr:not(.grp):hover td,#report tbody tr:not(.refhead):not(.refsub):hover td{background:rgba(16,185,129,.08) !important}
+  table.grid tr.grp,#report tr.refhead{background:linear-gradient(90deg,rgba(16,185,129,.22),rgba(13,148,136,.12) 50%,rgba(2,132,199,.10)) !important}
+  .drop{border:2px dashed rgba(16,185,129,.45) !important}
+  .drop:hover,.drop.over{background:rgba(236,253,245,.85) !important;box-shadow:0 0 0 6px rgba(16,185,129,.12),0 14px 40px rgba(6,78,59,.12) !important}
+  .ms-pop{background:rgba(255,255,255,.9);backdrop-filter:blur(16px);border-radius:16px}
+  main>section,main>div{animation:gfade .35s ease}
+  @keyframes gfade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  /* Batches page: glass dashboard layout */
+  #tab-batches .bt-split{grid-template-columns:270px 1fr}
+  .bt-rail{position:sticky;top:80px;max-height:calc(100vh - 100px);overflow:auto;padding:8px;border-radius:18px;
+    background:rgba(255,255,255,.6);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.95);box-shadow:0 14px 40px rgba(6,78,59,.10)}
+  .bt-rail .bt-row{padding:10px 12px;border-radius:12px;margin-bottom:6px;background:#fff;cursor:pointer;transition:transform .15s,box-shadow .15s}
+  .bt-rail .bt-row:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(6,78,59,.12)}
+  .bt-rail .bt-row .r1{display:flex;justify-content:space-between;align-items:center}
+  .bt-rail .bt-row .r1 b{font-size:15px;color:#065f46}.bt-rail .bt-row .r1 span,.bt-rail .bt-row .r2{font-size:11px;color:#64748b}
+  .bt-rail .bt-row.sel{background:linear-gradient(135deg,#10b981,#047857) !important;box-shadow:0 8px 20px rgba(5,150,105,.35) !important}
+  .bt-rail .bt-row.sel b,.bt-rail .bt-row.sel span,.bt-rail .bt-row.sel .r2{color:#fff}
+  .bk-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+  .bk-grid:empty{display:none}
+  .kpi{border-radius:16px;padding:14px 18px;color:#fff;position:relative;overflow:hidden;box-shadow:0 12px 28px rgba(6,78,59,.18);animation:gfade .35s ease}
+  .kpi::after{content:"";position:absolute;right:-30px;top:-30px;width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.15)}
+  .kpi .k{font-size:12px;font-weight:600;opacity:.9}.kpi .v{font:800 24px var(--sans);margin-top:2px}.kpi .s{font-size:12px;opacity:.85}
+  .kpi.k1{background:linear-gradient(135deg,#065f46,#10b981)}.kpi.k2{background:linear-gradient(135deg,#0f766e,#22d3ee)}
+  .kpi.k3{background:linear-gradient(135deg,#15803d,#84cc16)}.kpi.k4{background:linear-gradient(135deg,#be123c,#fb7185)}
+  @media (max-width:1100px){.bk-grid{grid-template-columns:repeat(2,1fr)}}
+  .demo-ribbon{position:fixed;right:14px;bottom:14px;z-index:99;padding:7px 16px;border-radius:999px;font:600 12px var(--sans);text-decoration:none;
+    background:linear-gradient(135deg,#10b981,#047857);color:#fff;box-shadow:0 10px 24px rgba(5,150,105,.35)}
+</style>
+<style id="figma-3d-lite">
+  /* ===== DEMO: Lightweight 3D Figma theme (subtle depth, soft colours) ===== */
+  :root{--d1:0 1px 0 #fff inset,0 2px 0 rgba(15,23,42,.05),0 6px 14px rgba(15,23,42,.06)}
+  body{background:linear-gradient(180deg,#f8fafc,#f3f4f8) fixed !important}
+  header{background:#fff !important;color:#0f172a !important;border-bottom:1px solid #eceef3 !important;box-shadow:0 2px 0 rgba(15,23,42,.03),0 6px 16px rgba(15,23,42,.05) !important}
+  header h1{background:none !important;-webkit-text-fill-color:#0f172a;color:#0f172a}
+  header h1 span{-webkit-text-fill-color:#7c3aed}
+  nav{background:#f3f4f8 !important;border:1px solid #eceef3 !important;box-shadow:inset 0 1px 2px rgba(15,23,42,.06) !important}
+  nav button{color:#64748b !important}
+  nav button:hover{background:#fff !important;color:#0f172a !important}
+  nav button.active{background:#fff !important;color:#7c3aed !important;box-shadow:0 2px 0 #e9e5ff,0 4px 10px rgba(15,23,42,.08) !important}
+  nav button.active::after{background:#a78bfa !important}
+  h2{background:none !important;-webkit-text-fill-color:#0f172a;color:#0f172a !important;filter:none}
+  h2::before{background:linear-gradient(180deg,#a78bfa,#7c3aed) !important;box-shadow:0 2px 0 #ddd6fe !important}
+  .sub{color:#64748b !important}
+  .card,.bar,.drop,.bt-split .card,.bt-rail{background:#fff !important;backdrop-filter:none !important;border:1px solid #eceef3 !important;
+    border-radius:16px !important;box-shadow:var(--d1) !important}
+  .card:hover{box-shadow:0 1px 0 #fff inset,0 3px 0 rgba(15,23,42,.05),0 10px 20px rgba(15,23,42,.08) !important}
+  .stat,.kpi{border-radius:16px !important;border:1px solid #eceef3 !important;background:#fff !important;color:#0f172a !important;transition:transform .15s}
+  .stat::after,.kpi::after{display:none}
+  .stat:hover,.kpi:hover{transform:translateY(-2px)}
+  .stat .k,.kpi .k{color:#64748b !important;opacity:1}
+  .stat .v,.kpi .v{text-shadow:none !important}
+  .stat,.stat.c-green,.kpi.k1{box-shadow:0 3px 0 #a7f3d0,0 8px 16px rgba(5,150,105,.08) !important}.stat.c-green .v,.stat .v,.kpi.k1 .v{color:#059669 !important}
+  .stat.c-amber,.kpi.k3{box-shadow:0 3px 0 #fde68a,0 8px 16px rgba(217,119,6,.08) !important}.stat.c-amber .v{color:#d97706 !important}
+  .stat.c-blue,.kpi.k2{box-shadow:0 3px 0 #c7d2fe,0 8px 16px rgba(79,70,229,.08) !important}.stat.c-blue .v,.kpi.k2 .v{color:#4f46e5 !important}
+  .stat.c-teal{box-shadow:0 3px 0 #a5f3fc,0 8px 16px rgba(8,145,178,.08) !important}.stat.c-teal .v{color:#0891b2 !important}
+  .stat.c-rose,.kpi.k4{box-shadow:0 3px 0 #fecdd3,0 8px 16px rgba(225,29,72,.08) !important}.stat.c-rose .v,.kpi.k4 .v{color:#e11d48 !important}
+  .stat.c-slate{box-shadow:0 3px 0 #ddd6fe,0 8px 16px rgba(124,58,237,.08) !important}.stat.c-slate .v{color:#7c3aed !important}
+  .kpi.k3 .v{color:#15803d !important}.kpi.k3{box-shadow:0 3px 0 #bbf7d0,0 8px 16px rgba(21,128,61,.08) !important}
+  .kpi .s{color:#94a3b8;opacity:1}
+  .btn{border-radius:10px !important;transition:transform .08s,box-shadow .08s !important}
+  .btn.gold{background:#7c3aed !important;color:#fff !important;box-shadow:0 3px 0 #5b21b6,0 6px 12px rgba(124,58,237,.18) !important;filter:none !important}
+  .btn.gold:hover{transform:translateY(-1px);box-shadow:0 4px 0 #5b21b6,0 8px 14px rgba(124,58,237,.22) !important}
+  .btn:active{transform:translateY(2px) !important;box-shadow:0 1px 0 #5b21b6 !important}
+  .btn.ghost{background:#fff !important;color:#334155 !important;border:1px solid #e2e8f0 !important;box-shadow:0 2px 0 #e2e8f0 !important}
+  input[type=text],select,.ms-btn{background:#fff !important;border:1px solid #e2e8f0 !important;border-radius:10px !important;box-shadow:inset 0 1px 2px rgba(15,23,42,.05) !important}
+  input:focus,select:focus{border-color:#a78bfa !important;box-shadow:0 0 0 3px #f1edff !important}
+  input[type=checkbox]{accent-color:#7c3aed}
+  table.grid,#report table{background:#fff !important;border:1px solid #eceef3 !important;border-radius:14px !important;box-shadow:var(--d1) !important}
+  table.grid thead th,#report thead th,th{background:#fafafc !important;color:#475569 !important}
+  table.grid tbody tr:not(.grp):hover td,#report tbody tr:not(.refhead):not(.refsub):hover td{background:#faf8ff !important}
+  table.grid tr.grp,#report tr.refhead{background:#f5f3ff !important}
+  table.grid tr.grp td,#report tr.refhead td,table.grid tr.grp td :not(select):not(option):not(input),#report tr.refhead td :not(select):not(option):not(input){color:#5b21b6 !important;border-color:#ede9fe !important}
+  table.grid tr.grp td:first-child,#report tr.refhead td:first-child{box-shadow:inset 3px 0 0 #a78bfa !important}
+  .pill.ok,.pill.new{background:#f5f3ff !important;color:#6d28d9 !important;box-shadow:none}
+  .drop{border:2px dashed #ddd6fe !important}.drop:hover,.drop.over{background:#faf8ff !important}
+  .ms-pop{border-radius:14px !important;border:1px solid #eceef3 !important;box-shadow:0 12px 28px rgba(15,23,42,.10) !important}
+  .bt-rail .bt-row{border:1px solid #f1f2f6;border-radius:12px !important;box-shadow:0 2px 0 #f1f2f6 !important}
+  .bt-rail .bt-row .r1 b{color:#0f172a}
+  .bt-rail .bt-row.sel{background:#f5f3ff !important;border-color:#c4b5fd;box-shadow:0 3px 0 #ddd6fe,0 6px 12px rgba(124,58,237,.10) !important}
+  .bt-rail .bt-row.sel b{color:#6d28d9 !important}.bt-rail .bt-row.sel span,.bt-rail .bt-row.sel .r2{color:#7c3aed !important}
+  .demo-ribbon{background:#7c3aed !important;box-shadow:0 3px 0 #5b21b6,0 6px 12px rgba(124,58,237,.2) !important}
+</style>
+</head>
+<body>
+<a class="demo-ribbon" href="index.html">3D lite demo · back to normal</a>
+<header>
+  <h1>Accounts <span>·</span> Ledger</h1>
+  <nav>
+    <button data-tab="banks" class="active">Bank Master</button>
+    <button data-tab="multi">Multiple Upload</button>
+    <button data-tab="report1">Entry</button>
+    <button data-tab="batches">Batches</button>
+  </nav>
+  <!-- Optional tabs, grouped at the right next to the SHOW tick box -->
+  <nav style="margin-left:auto">
+    <button data-tab="upload" class="extra hidden">Upload Statement</button>
+    <button data-tab="report" class="extra hidden">Report</button>
+  </nav>
+  <label title="Show Upload Statement and Report" style="margin-left:-24px;align-self:center;display:flex;align-items:center;gap:4px;color:#a7f3d0;font:500 10px var(--sans);letter-spacing:1px;cursor:pointer">
+    <input type="checkbox" id="showExtra" style="width:12px;height:12px;margin:0"> SHOW</label>
+</header>
+
+<main>
+  <!-- BANKS -->
+  <section id="tab-banks">
+    <div class="bm-head">
+      <div>
+        <h2>Bank Master</h2>
+        <p class="sub">Accounts registered for statement import.</p>
+      </div>
+      <div class="bm-stats" id="bmStats"></div>
+    </div>
+    <div id="bankMsg"></div>
+    <div class="bm-layout">
+      <div class="card bm-form">
+        <h3>Add a bank account</h3>
+        <p class="sub" style="margin:-10px 0 18px;font-size:13px">Account code and name are used in the R/P CSV.</p>
+        <form id="bankForm">
+          <label>Bank name <input type="text" name="bankName" value="HDFC" required></label>
+          <label>Account number <input type="text" name="accountNo" placeholder="00670340001633" required pattern="\d+"></label>
+          <label>Account code <input type="text" name="accountCode" maxlength="25" placeholder="HDFC 10"></label>
+          <label>Account name <input type="text" name="accountName" maxlength="200" placeholder="As it should appear in files"></label>
+          <button class="btn gold" type="submit" style="width:100%;margin-top:4px">+ Add account</button>
+        </form>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden">
+        <div class="bm-toolbar">
+          <div class="bm-tabs" id="bankTabs"></div>
+          <input type="text" id="bankSearch" placeholder="Search bank, number, code or name…" oninput="renderBanks()">
+        </div>
+        <table class="bm-table">
+          <thead><tr><th style="width:60px">ID</th><th>Bank</th><th>Account No.</th><th>Account Code</th><th>Account Name</th><th style="width:150px"></th></tr></thead>
+          <tbody id="bankRows"><tr><td colspan="6">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- UPLOAD -->
+  <section id="tab-upload" class="hidden">
+    <h2>Upload HDFC Statement</h2>
+    <p class="sub">Choose a consolidated statement CSV. Nothing is saved until you review it and click Import. Importing deletes all previously imported transactions and replaces them with this file.</p>
+    <div id="upMsg"></div>
+    <div class="card">
+      <div id="drop" class="drop">
+        <strong>Drop the CSV here</strong>
+        <span style="color:var(--muted)">or click to choose a file</span>
+        <input id="file" type="file" accept=".csv" class="hidden">
+      </div>
+    </div>
+    <div id="preview"></div>
+  </section>
+
+  <!-- MULTIPLE UPLOAD -->
+  <section id="tab-multi" class="hidden">
+    <h2>Multiple File Upload</h2>
+    <p class="sub">Add several statement files (HDFC CSV, or .txt / .xls statement downloads), check the list, then upload them together.</p>
+    <div id="upMsg2"></div>
+    <div class="card">
+      <label style="margin-bottom:12px">Account for files without an account number (.txt)
+        <select id="upAcct"><option value="">— auto (from the .xls in the same upload) —</option></select></label>
+      <div id="drop2" class="drop">
+        <strong>Drop the statement files here</strong>
+        <span style="color:var(--muted)">or click to choose files</span>
+        <input id="file2" type="file" accept=".csv,.txt,.psv,.xls,.xlsx" multiple class="hidden">
+      </div>
+      <div id="queue"></div>
+    </div>
+    <div id="preview2"></div>
+  </section>
+
+  <!-- REPORT 1 -->
+  <section id="tab-report1" class="hidden">
+    <h2>Entry</h2>
+    <p class="sub">Transactions grouped by reference number across accounts.</p>
+    <div id="r1Stats" style="display:flex;gap:10px;margin-bottom:14px"></div>
+    <div class="row" style="margin-bottom:20px;align-items:center">
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600">
+        <input type="checkbox" id="r1SelAll" onchange="r1TickAll(this)"> Select all</label>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Default exchange <select id="r1Segment" onchange="loadReport1()" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)"></select></label>
+      <button class="btn gold" onclick="downloadRp1()">Download R/P CSV</button>
+    </div>
+    <div id="r1Msg"></div>
+    <div id="r1Body"></div>
+  </section>
+
+  <!-- REPORT -->
+  <section id="tab-report" class="hidden">
+    <h2>Account Reference Report</h2>
+    <p class="sub">For each bank account: every entry, across all statements, whose description contains that account's last four digits.</p>
+    <div class="row" style="margin-bottom:20px;align-items:center">
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;font-weight:600">
+        <input type="checkbox" id="jvSelAll" onchange="tickAll(this)"> Select all</label>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        <input type="checkbox" id="exactOnly"> Hide chance matches (digits only inside a reference number)</label>
+      <button class="btn ghost" onclick="window.print()">Print</button>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Default exchange <select id="jvSegment" onchange="renderReport()" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)"></select></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px">
+        Voucher by <select id="jvMode" style="border:1px solid var(--line);border-radius:4px;padding:7px 10px;font:14px var(--sans)">
+          <option value="group">Group (bank + date)</option>
+          <option value="transfer">Transfer</option></select></label>
+      <button class="btn gold hidden" onclick="downloadJv()">Download JV CSV</button>
+      <button class="btn gold" onclick="downloadRp()">Download R/P CSV</button>
+    </div>
+    <div id="report"></div>
+  </section>
+
+  <!-- BATCHES -->
+  <section id="tab-batches" class="hidden">
+    <h2>Batches</h2>
+    <p class="sub">Previous Entry and Regenerate files</p>
+    <div class="row" style="margin-bottom:16px;justify-content:flex-end">
+      <label class="inline">Reference no. <input type="text" id="bRef" placeholder="Search reference" onkeydown="if(event.key==='Enter')findBatch()"></label>
+      <button class="btn gold" onclick="findBatch()">Find batch</button>
+    </div>
+    <!-- Side by side: batch list on the left, the selected batch's entries on the right -->
+    <div class="bt-split">
+      <div class="bt-rail" id="batchRows"></div>
+      <div class="bt-right"><div id="bKpi" class="bk-grid" style="display:none"></div>
+      <div class="card bt-detail">
+        <div class="bt-bar">
+          <h3 id="bTitle" style="margin:0">Entries</h3>
+          <span id="bTools" class="bt-tools hidden">
+            <span class="bt-vno">Voucher No
+              <span class="ms" id="bVoucher">
+                <button type="button" class="ms-btn" onclick="msToggle(event)"><span id="bVoucherLbl">All</span><span class="car">▼</span></button>
+                <div class="ms-pop hidden" onclick="event.stopPropagation()">
+                  <div class="ms-search"><input type="text" id="bVoucherQ" placeholder="Search voucher no…" oninput="msList()"></div>
+                  <div class="ms-acts"><a onclick="msAll(true)">Select all</a><span id="bVoucherCnt"></span><a onclick="msAll(false)">Clear</a></div>
+                  <div id="bVoucherList" class="ms-list"></div>
+                </div>
+              </span></span>
+            <span id="bEx" title="Exchange used for this batch"></span>
+            <select id="bMode"><option value="both">Both P and R</option><option value="P">Payments (P) only</option><option value="R">Receipts (R) only</option></select>
+            <button class="btn gold" style="padding:5px 14px" onclick="regenBatch(bSel)">Regenerate file</button></span>
+        </div>
+        <div id="batchEntries" class="sub" style="padding:14px">Select a batch on the left.</div>
+      </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = v => v == null ? '' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const dmy = s => (s ?? '').replace(/-/g, '/');
+const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const msg = (el, text, ok) => { $(el).innerHTML = text ? `<div class="msg ${ok?'ok':'err'}">${esc(text)}</div>` : ''; };
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
+  $('#tab-banks').classList.toggle('hidden', b.dataset.tab !== 'banks');
+  $('#tab-upload').classList.toggle('hidden', b.dataset.tab !== 'upload');
+  $('#tab-multi').classList.toggle('hidden', b.dataset.tab !== 'multi');
+  $('#tab-report1').classList.toggle('hidden', b.dataset.tab !== 'report1');
+  if (b.dataset.tab === 'report1') loadReport1();
+  $('#tab-report').classList.toggle('hidden', b.dataset.tab !== 'report');
+  $('#tab-batches').classList.toggle('hidden', b.dataset.tab !== 'batches');
+  if (b.dataset.tab === 'batches') loadBatches();
+  document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'report' || b.dataset.tab === 'report1');
+  if (b.dataset.tab === 'banks') loadBanks();
+  if (b.dataset.tab === 'report') loadReport();
+});
+
+// ---- Batches ----
+async function loadBatches(){
+  const list = await (await fetch('/api/batches')).json();
+  bList = list;
+  $('#batchRows').innerHTML = list.length ? list.map(b => `<div class="bt-row ${b.batchNo === bSel ? 'sel' : ''}" data-b="${b.batchNo}"
+      onclick="loadBatchEntries(${b.batchNo})">
+    <div class="r1"><b>B${b.batchNo}</b><span>${b.entries} entries</span></div>
+    <div class="r2">${esc(b.createdAt)} · ${b.refs} refs${b.exchange ? ' · ' + esc(b.exchange) : ''}</div></div>`).join('')
+    : '<div class="bt-row">No batches yet. They are created when you download an R/P CSV.</div>';
+  // Open the newest batch (or keep the current one) so the right side is never empty
+  if (list.length) loadBatchEntries(list.some(b => b.batchNo === bSel) ? bSel : list[0].batchNo);
+}
+let bSel = null;   // batch shown on the right
+let bList = [];
+// Find batch: with a reference, show the batches holding it; with an empty box, go back to the batch list
+function findBatch(){
+  const v = $('#bRef').value.trim();
+  if (v) loadBatchEntries(null, v); else loadBatches();
+}
+async function loadBatchEntries(batch, ref){
+  if (batch == null && !(ref || '').trim()) return alert('Enter a reference number.');
+  const q = batch != null ? `batch=${batch}` : `ref=${encodeURIComponent(ref.trim())}`;
+  const rows = await (await fetch('/api/batch-entries?' + q)).json();
+  $('#bTitle').textContent = batch != null ? `Entries in batch B${batch}` : `Batches containing "${ref.trim()}"`;
+  bSel = batch;
+  $('#bTools').classList.toggle('hidden', batch == null);
+  document.querySelectorAll('#batchRows .bt-row').forEach(tr => tr.classList.toggle('sel', +tr.dataset.b === batch));
+  $('#batchEntries').className = '';
+  $('#batchEntries').style.padding = '0';
+  // Group by batch + reference number: one heading row per reference, its entries below, with totals
+  const groups = [];
+  rows.forEach(r => {
+    const key = `${r.batchNo}|${r.groupKey || r.referenceNo}`;
+    if (!groups.length || groups[groups.length - 1].key !== key) groups.push({key, batchNo: r.batchNo, ref: r.groupKey || r.referenceNo, rows: []});
+    groups[groups.length - 1].rows.push(r);
+  });
+  // Exchange(s) of the batch, shown next to the Regenerate button
+  const exs = [...new Set(rows.map(r => r.segment || 'BSE_CASH'))];
+  $('#bEx').innerHTML = exs.map(x => `<span class="pill ok">${esc(x)}</span>`).join(' ');
+  bGroups = groups; bRows = rows.length; bRefSel = new Set();
+  renderBatchEntries();
+}
+// Reference tabs: one tab per reference of the batch (All first); a search shows every match together
+// Voucher No multi-select: tick one or more references (none ticked = All). It filters the grid and Regenerate file.
+let bGroups = [], bRows = 0, bRefSel = new Set();
+function msToggle(e){ e.stopPropagation(); const p = $('#bVoucher .ms-pop'); p.classList.toggle('hidden');
+  $('#bVoucher').classList.toggle('open', !p.classList.contains('hidden'));
+  if (!p.classList.contains('hidden')) { $('#bVoucherQ').value = ''; msList(); $('#bVoucherQ').focus(); } }
+const msClose = () => { $('#bVoucher .ms-pop')?.classList.add('hidden'); $('#bVoucher')?.classList.remove('open'); };
+document.addEventListener('click', msClose);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') msClose(); });
+function msList(){
+  const q = $('#bVoucherQ').value.trim().toLowerCase();
+  const refs = bGroups.map(g => g.ref).filter(r => !q || r.toLowerCase().includes(q));
+  $('#bVoucherList').innerHTML = refs.length ? refs.map(r => `<label><input type="checkbox" value="${esc(r)}" ${bRefSel.has(r) ? 'checked' : ''}
+      onchange="this.checked ? bRefSel.add(this.value) : bRefSel.delete(this.value); renderBatchEntries()"> ${esc(r)}</label>`).join('')
+    : '<div class="ms-empty">No voucher matches your search.</div>';
+  $('#bVoucherCnt').textContent = `${bRefSel.size} of ${bGroups.length} ticked`;
+}
+function msAll(on){
+  const q = $('#bVoucherQ').value.trim().toLowerCase();
+  bGroups.map(g => g.ref).filter(r => !q || r.toLowerCase().includes(q)).forEach(r => on ? bRefSel.add(r) : bRefSel.delete(r));
+  msList(); renderBatchEntries();
+}
+function renderBatchEntries(){
+  const groups = bGroups;
+  [...bRefSel].forEach(r => { if (!groups.some(g => g.ref === r)) bRefSel.delete(r); });
+  $('#bVoucherLbl').textContent = !bRefSel.size || bRefSel.size === groups.length ? `All (${groups.length})`
+    : bRefSel.size === 1 ? [...bRefSel][0] : `${bRefSel.size} selected`;
+  $('#bVoucherCnt').textContent = `${bRefSel.size} of ${groups.length} ticked`;
+  const shown = bSel != null && bRefSel.size ? groups.filter(g => bRefSel.has(g.ref)) : groups;
+  const n = shown.reduce((s, g) => s + g.rows.length, 0);
+  // Glass dashboard KPI tiles for what is shown
+  const all = shown.flatMap(g => g.rows), sum = k => all.reduce((s, r) => s + (+r[k] || 0), 0);
+  const bInfo = bList.find(b => b.batchNo === bSel);
+  $('#bKpi').innerHTML = `
+    <div class="kpi k1"><div class="k">Batch</div><div class="v">${bSel != null ? 'B' + bSel : 'Search'}</div><div class="s">${bInfo ? esc(bInfo.createdAt) : esc($('#bRef').value)}</div></div>
+    <div class="kpi k2"><div class="k">References · Entries</div><div class="v">${shown.length} · ${n}</div></div>
+    <div class="kpi k3"><div class="k">Receipts (R)</div><div class="v">₹ ${fmt(sum('credit')) || '0.00'}</div></div>
+    <div class="kpi k4"><div class="k">Payments (P)</div><div class="v">₹ ${fmt(sum('debit')) || '0.00'}</div></div>`;
+  $('#batchEntries').innerHTML = bRows ? `<p class="sub" style="margin:8px 14px">${shown.length} reference(s), ${n} entries</p>
+    <table class="grid"><thead><tr><th>Bank</th><th>Account No.</th>
+    <th>Book date</th><th>Description</th><th class="num">Credit</th><th class="num">Debit</th><th>Exported</th></tr></thead><tbody>
+    ${shown.map(g => `<tr class="grp"><td colspan="4">Reference ${esc(g.ref)}
+        <span style="font-weight:400;margin-left:12px">${g.batchNo ? 'Batch B' + g.batchNo : '(before batches)'} · ${g.rows.length} entr${g.rows.length === 1 ? 'y' : 'ies'}</span></td>
+        <td></td><td></td><td></td></tr>
+      ${g.rows.map(r => `<tr><td>${esc(r.bankName)}</td><td>${esc(r.accountNo)}</td><td>${esc(r.bookDate)}</td><td class="desc">${esc(r.description)}</td>
+        <td class="num cr">${fmt(r.credit)}</td><td class="num dr">${fmt(r.debit)}</td><td>${esc(r.exportedAt)}</td></tr>`).join('')}`).join('')}
+    </tbody></table>` : '<p class="sub">No entries found.</p>';
+}
+
+// ---- Report ----
+let reportData = [];
+
+let acctCode = {};
+async function loadReport(){
+  $('#report').innerHTML = '<div class="card">Loading…</div>';
+  const [rep, list] = await Promise.all([fetch('/api/report/last4').then(r => r.json()), fetch('/api/banks').then(r => r.json())]);
+  acctCode = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  reportData = rep;
+  renderReport();
+}
+$('#exactOnly').onchange = renderReport;
+// Bank -> Reference No groups, in order of first appearance
+function refGroups(rows){
+  const m = new Map();
+  rows.forEach(t => { const k = t.referenceNo || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+  return [...m.entries()];
+}
+function reportGroups(){
+  const exact = $('#exactOnly').checked;
+  // Keep only references that appear more than once within the bank
+  const multi = rows => refGroups(rows).filter(([, rs]) => rs.length > 1).flatMap(([, rs]) => rs);
+  // ...then drop the bank's own statement entries, leaving only the other banks' side
+  return reportData.map(g => ({...g, rows: multi(g.rows.filter(t => !exact || t.exact))
+                                         .filter(t => t.stmtAccount !== g.accountNo)})).filter(g => g.rows.length);
+}
+
+// ---- Bulk JV CSV: one voucher per bank+date group, or per transfer ----
+// Each selected entry is a transfer between the group's bank and the statement bank:
+//   grid Debit  (statement credit) -> Dr group / Cr statement bank
+//   grid Credit (statement debit)  -> Dr statement bank / Cr group  (same as shown in the Report grid)
+// A transfer seen from both sides (same date, amount and HDFC reference) is used only once.
+async function downloadJv(){
+  const list = await (await fetch('/api/banks')).json();
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const groups = reportGroups().filter(g => g.rows.some(t => jvPick.has(rk(g, t))));
+  if (!groups.length) return alert('Select a group or its entries first.');
+  const segOf = g => jvSeg[g.accountNo] || $('#jvSegment').value;
+  const noSeg = groups.filter(g => !segOf(g) && g.rows.some(t => jvPick.has(rk(g, t))));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => acctCode[g.accountNo] || g.accountNo).join(', '));
+  let seg = '';
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const byGroup = $('#jvMode').value === 'group';
+  const lines = [], missing = new Set(); let vno = 0;
+  const ac = no => { if (!code[no]) missing.add(no); return code[no] || no; };
+  const line = (d, dr, cr, nar, amt) => lines.push([vno, d, dr, cr, q(nar), amt.toFixed(2), '', '', seg].join(','));
+  const seen = new Set();
+  const amtOf = t => Math.abs(t.debit || 0) || Math.abs(t.credit || 0);
+  const txKey = t => [t.bookDate, amtOf(t), ((t.description || '').match(/\bC\d{10,}\b/) || [t.referenceNo])[0]].join('|');
+  for (const g of groups) {
+    seg = segOf(g);
+    const rows = g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)));
+    rows.forEach(t => seen.add(txKey(t)));
+    const isIn = t => !!(t.credit || 0);   // true: shown in the grid's Debit column -> Dr group bank
+    if (byGroup) {
+      // One voucher per group bank + date: group bank's total leg(s), then one leg per entry
+      const byDate = new Map();
+      rows.forEach(t => { if (!byDate.has(t.bookDate)) byDate.set(t.bookDate, []); byDate.get(t.bookDate).push(t); });
+      for (const [bd, rs] of byDate) {
+        const d = dmy(bd), gc = ac(g.accountNo);
+        // Separate vouchers: money into the group bank, and money out of it
+        const ins = rs.filter(isIn), outs = rs.filter(t => !isIn(t));
+        if (ins.length) {
+          vno++;
+          line(d, gc, '', `Inter bank transfer Dr ${gc} ${d}`, ins.reduce((s, t) => s + amtOf(t), 0));
+          ins.forEach(t => line(d, '', ac(t.stmtAccount), (t.description || '').trim(), amtOf(t)));
+        }
+        if (outs.length) {
+          vno++;
+          line(d, '', gc, `Inter bank transfer Cr ${gc} ${d}`, outs.reduce((s, t) => s + amtOf(t), 0));
+          outs.forEach(t => line(d, ac(t.stmtAccount), '', (t.description || '').trim(), amtOf(t)));
+        }
+      }
+    } else for (const t of rows) {
+      vno++; const d = dmy(t.bookDate), nar = (t.description || '').trim(), amt = amtOf(t);
+      const [dr, cr] = isIn(t) ? [g.accountNo, t.stmtAccount] : [t.stmtAccount, g.accountNo];
+      line(d, ac(dr), '', nar, amt);
+      line(d, '', ac(cr), nar, amt);
+    }
+  }
+  if (!vno) return alert('No inter-bank transfers for the selected rows.');
+  if (missing.size && !confirm(`No Account Code in Bank Master for:\n${[...missing].join('\n')}\n\nThe account number will be used instead. Continue?`)) return;
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob),
+    download: `BULK JV ${new Set(groups.map(segOf)).size === 1 ? segOf(groups[0]) + ' ' : ''}${new Date().toISOString().slice(0,10)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+// Save the references as a new batch first, then download the file named with its batch number.
+// Exported references move out of the reports.
+// segments: reference -> exchange, kept so the file can be regenerated from the batch later.
+async function saveBatchFile(lines, refs, segments){
+  const name = `RP ${new Date().toISOString().slice(0,10)} B{batch}.csv`;
+  const trimmed = Object.fromEntries(Object.entries(segments || {}).map(([k, v]) => [k.trim(), v]));
+  const res = await fetch('/api/exported', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({fileName: name, refs, segments: trimmed})});
+  if (!res.ok) { alert('Saving the batch failed, so no file was created.'); return false; }
+  const {batchNo} = await res.json();
+  saveCsv(lines, name.replace('{batch}', batchNo));
+  return true;
+}
+// Reference id for column K:
+//   "046895588141/BWY/ARVINDMA" -> "046895588141" (part before the first '/')
+//   "HDFCR52026120293831798"    -> "0293831798"   (starts with letters: last 10 digits)
+const refId = r => {
+  const s = (r || '').trim(), h = s.split('/')[0].trim() || s;
+  if (/^[A-Za-z]/.test(h)) { const d = h.replace(/\D/g, ''); if (d.length >= 10) return d.slice(-10); }
+  return h;
+};
+function saveCsv(lines, fileName){
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
+  const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: fileName});
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+// ---- R/P CSV: one line per selected entry ----
+// BOOKDATE,GROUP BANK,NARRATION,AMT,,EXCHANGE,STATEMENT A/C,R/P,,,,,,,
+// AMT is always positive; R/P flag: grid Debit column -> P, grid Credit column -> R
+async function downloadRp(){
+  const list = await (await fetch('/api/banks')).json();
+  const name = Object.fromEntries(list.map(b => [b.accountNo, b.accountName]));
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const groups = reportGroups().filter(g => g.rows.some(t => jvPick.has(rk(g, t))));
+  if (!groups.length) return alert('Select a group or its entries first.');
+  const segOf = g => jvSeg[g.accountNo] || $('#jvSegment').value;
+  const noSeg = groups.filter(g => !segOf(g));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => acctCode[g.accountNo] || g.accountNo).join(', '));
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const missing = new Set();
+  const from = (m, what) => no => { if (!m[no]) missing.add(`${no} (Account ${what})`); return q((m[no] || no).trim()); };
+  const an = from(name, 'Name'), ac = from(code, 'Code');
+  const amtOf = t => Math.abs(t.debit || 0) || Math.abs(t.credit || 0);
+  const txKey = t => [t.bookDate, amtOf(t), ((t.description || '').match(/\bC\d{10,}\b/) || [t.referenceNo])[0]].join('|');
+  const seen = new Set(), lines = [], refs = new Set(), segs = {};
+  const stamp = '04/12/2020 23:31';   // fixed value required in the last column
+  for (const g of groups) {
+    g.rows.forEach(t => { if (jvPick.has(rk(g, t)) && t.referenceNo) { refs.add(t.referenceNo); segs[t.referenceNo] = segOf(g); } });
+    for (const t of g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)))) {
+      seen.add(txKey(t));
+      const pay = !!(t.credit || 0);   // shown in grid Debit column -> P
+      // Col 2: statement bank's Account Name (receiver); col 11 (K): Reference No; col 7: group bank's Account Code (payer)
+      lines.push([dmy(t.bookDate), an(t.stmtAccount), q((t.description || '').trim()), '', +amtOf(t).toFixed(2),
+                  segOf(g), ac(g.accountNo), pay ? 'P' : 'R', '', '', q(refId(t.referenceNo)), '', '', '', stamp].join(','));
+    }
+  }
+  if (!lines.length) return alert('No entries for the selected rows.');
+  if (missing.size) return alert(`File not created.\n\nAdd these in Bank Master first:\n${[...missing].join('\n')}`);
+  if (!await saveBatchFile(lines, [...refs], segs)) return;
+  jvPick.clear();
+  loadReport();
+}
+
+// Exchanges: top dropdown is the default, each group can override it
+const EXCHANGES = ['BSE_CASH','BSE_FNO','CD_NSE','ICEX','ICL','MCX','MF_BSE','MTF','NBFC','NSE_CASH','NSE_COM','NSE_FNO','NSE_SLBM'];
+const jvSeg = {};   // accountNo -> exchange chosen on that group
+const segOptions = (sel, blank) => `<option value="">${esc(blank)}</option>` +
+  EXCHANGES.map(x => `<option${x === sel ? ' selected' : ''}>${x}</option>`).join('');
+$('#jvSegment').innerHTML = segOptions('', '— choose —');
+$('#r1Segment').innerHTML = segOptions('', '— choose —');
+
+// Group / row selection for the JV: keys of ticked rows (nothing selected at start)
+const jvPick = new Set();
+const rk = (g, t) => [g.accountNo, t.stmtAccount, t.bookDate, t.referenceNo, t.debit, t.credit, t.description].join('|');
+function tickRow(cb){ cb.checked ? jvPick.add(cb.dataset.k) : jvPick.delete(cb.dataset.k); syncGroup(cb.closest('.card')); }
+function tickGroup(cb){
+  const on = cb.checked, card = cb.closest('.card');
+  card.querySelectorAll('.jvRow').forEach(x => { x.checked = on; on ? jvPick.add(x.dataset.k) : jvPick.delete(x.dataset.k); });
+  syncGroup(card);
+}
+function syncGroup(card){
+  const rows = [...card.querySelectorAll('.jvRow')], g = card.querySelector('.jvGroup');
+  g.checked = rows.every(x => x.checked); g.indeterminate = !g.checked && rows.some(x => x.checked);
+  syncAll();
+}
+function syncAll(){
+  const rows = [...document.querySelectorAll('.jvRow')], a = $('#jvSelAll');
+  a.checked = rows.every(x => x.checked); a.indeterminate = !a.checked && rows.some(x => x.checked);
+}
+function tickAll(cb){
+  document.querySelectorAll('.jvRow').forEach(x => { x.checked = cb.checked; x.checked ? jvPick.add(x.dataset.k) : jvPick.delete(x.dataset.k); });
+  document.querySelectorAll('.jvGroup').forEach(x => { x.checked = cb.checked; x.indeterminate = false; });
+}
+
+function renderReport(){
+  const groups = reportGroups();
+  $('#report').innerHTML = groups.length ? groups.map(g => {
+    // Shown from the group bank's side: statement debit = credit to this bank, statement credit = debit
+    const cr = g.rows.reduce((s,t)=>s+Math.abs(t.debit||0),0), dr = g.rows.reduce((s,t)=>s+(t.credit||0),0);
+    const last4 = g.accountNo.slice(-4);
+    const hl = s => esc(s).split(last4).join(`<mark style="background:var(--gold-soft);color:var(--gold);font-weight:600">${last4}</mark>`);
+    return `<div class="card"><div class="acct-head">
+      <div><h3><input type="checkbox" class="jvGroup" title="Select this group for JV" onchange="tickGroup(this)"
+        style="width:16px;height:16px;margin-right:8px;vertical-align:middle">${esc(g.bankName)} · A/c ${esc(g.accountNo)}${acctCode[g.accountNo] ? ' · ' + esc(acctCode[g.accountNo]) : ''}</h3><div class="meta">Matching on “${last4}”</div></div>
+      <div><select class="jvGroupSeg" title="Exchange for this group" onchange="jvSeg['${esc(g.accountNo)}'] = this.value"
+          style="border:1px solid var(--line);border-radius:4px;padding:4px 8px;font:12px var(--sans);margin-right:6px">
+          ${segOptions(jvSeg[g.accountNo] || '', `Default${$('#jvSegment').value ? ' (' + $('#jvSegment').value + ')' : ''}`)}</select>
+        <span class="pill ok">${g.rows.length} entries</span>        <span class="pill new">Cr ₹ ${fmt(cr)}</span> <span class="pill warn">Dr ₹ ${fmt(dr)}</span></div></div>
+      <div class="scroll" style="max-height:none"><table><thead><tr><th></th><th>Statement A/c</th><th>Book date</th><th>Reference</th><th>Branch</th><th>Description</th>
+        <th class="num">Balance</th><th class="num">Credit</th><th class="num">Debit</th></tr></thead><tbody>
+      ${refGroups(g.rows).map(([ref, rs]) => {
+        const rc = rs.reduce((s,t)=>s+(t.credit||0),0), rd = rs.reduce((s,t)=>s+Math.abs(t.debit||0),0);
+        return rs.map(t=>`<tr style="${t.exact?'':'background:#fef2f2'}" title="${t.exact?'':'Chance match: digits only inside a reference number'}">
+        <td><input type="checkbox" class="jvRow" data-k="${esc(rk(g,t))}" ${jvPick.has(rk(g,t))?'checked':''} onchange="tickRow(this)"></td>
+        <td style="white-space:nowrap">${esc(t.stmtAccount)}${acctCode[t.stmtAccount] ? `<br><span style="color:var(--muted)">${esc(acctCode[t.stmtAccount])}</span>` : ''}</td><td style="white-space:nowrap">${dmy(t.bookDate)}</td>
+        <td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td><td class="desc">${hl(t.description)}</td>
+        <td class="num">${fmt(t.ledgerBalance)}</td><td class="num cr">${t.debit ? fmt(Math.abs(t.debit)) : ''}</td><td class="num dr">${t.credit ? fmt(-t.credit) : ''}</td></tr>`).join(''); }).join('')}
+      </tbody><tfoot><tr style="background:#f1f5f9;color:var(--ink);font-weight:600">
+        <td colspan="7" style="border:0">Total · ${g.rows.length} entries · Net ₹ ${fmt(cr-dr)}</td>
+        <td class="num" style="border:0">${fmt(cr)}</td><td class="num" style="border:0">${fmt(-dr)}</td></tr></tfoot></table></div></div>`; }).join('')
+    : '<div class="card">No matching entries.</div>';
+  document.querySelectorAll('#report .card').forEach(syncGroup);
+}
+
+// ---- Banks ----
+let banks = [];
+async function loadBanks(){
+  banks = await (await fetch('/api/banks')).json();
+  renderBanks();
+  const sel = $('#upAcct'), keep = sel.value;
+  sel.innerHTML = '<option value="">— auto (from the .xls in the same upload) —</option>' +
+    banks.map(b => `<option value="${esc(b.accountNo)}">${esc(b.bankName)} · ${esc(b.accountNo)}</option>`).join('');
+  sel.value = keep;
+}
+// Bank building icon; each bank name gets its own steady colour
+const BANK_ICON = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 21h18M4 18h16"/></svg>`;
+const BANK_COLORS = ['#059669,#047857','#0ea5e9,#0369a1','#8b5cf6,#6d28d9','#f59e0b,#b45309','#ef4444,#b91c1c','#14b8a6,#0f766e','#ec4899,#be185d','#6366f1,#4338ca'];
+const bankColor = n => { let h = 0; for (const ch of (n || '').toUpperCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `linear-gradient(135deg,${BANK_COLORS[h % BANK_COLORS.length]})`; };
+// Bank logos downloaded into /logos; matched by a word in the bank name. Others keep the drawn icon.
+const BANK_LOGOS = [['HDFC','hdfc.png'],['ICICI','icici.png'],['SBI','sbi.png'],['STATE BANK','sbi.png'],['AXIS','axis.png'],
+  ['KOTAK','kotak.png'],['YES','yes.png'],['IDFC','idfc.jpg'],['INDUSIND','indusind.png'],['BARODA','bob.png'],['BOB','bob.png'],
+  ['CANARA','canara.png'],['RBL','rbl.png'],['IDBI','idbi.png'],['AU ','au.png'],['AU SMALL','au.png']];
+const bankLogo = n => { const u = (n || '').toUpperCase() + ' ';
+  const m = BANK_LOGOS.find(([k]) => k === 'AU ' ? u.startsWith('AU ') : u.includes(k)); return m && 'logos/' + m[1]; };
+const bankBadge = n => { const src = bankLogo(n);
+  return src ? `<i class="logo" title="${esc(n)}"><img src="${src}" alt="" onerror="this.parentNode.outerHTML=bankIconTile('${esc(n).replace(/'/g,'')}')"></i>`
+             : bankIconTile(n); };
+const bankIconTile = n => `<i style="background:${bankColor(n)}" title="${esc(n)}">${BANK_ICON}</i>`;
+let bankTab = '';   // selected bank tab in Bank Master ('' = All)
+function renderBanks(){
+  const missing = banks.filter(b => !b.accountCode || !b.accountName).length;
+  $('#bmStats').innerHTML = [['Accounts', banks.length], ['Banks', new Set(banks.map(b => b.bankName)).size],
+    ['Incomplete', missing]].map(([k, v]) => `<div class="bm-stat${k === 'Incomplete' && v ? ' warn' : ''}"><span>${v}</span>${k}</div>`).join('');
+  // Bank tabs: All, then one per bank name (with its account count)
+  const names = [...new Set(banks.map(b => (b.bankName || '').trim()))].sort((a, b) => a.localeCompare(b));
+  if (bankTab && !names.includes(bankTab)) bankTab = '';
+  const tab = (n, label, count) => `<button class="${bankTab === n ? 'on' : ''}" onclick="bankTab=this.dataset.n;renderBanks()" data-n="${esc(n)}">
+    ${label}<span>${count}</span></button>`;
+  $('#bankTabs').innerHTML = tab('', 'All', banks.length) +
+    names.map(n => tab(n, `${bankBadge(n)}${esc(n)}`, banks.filter(b => (b.bankName || '').trim() === n).length)).join('');
+  const q = ($('#bankSearch').value || '').trim().toLowerCase();
+  const list = banks.filter(b => !bankTab || (b.bankName || '').trim() === bankTab).filter(b => !q || [b.bankName, b.accountNo, b.accountCode, b.accountName].some(x => (x || '').toLowerCase().includes(q)));
+  const none = '<span class="bm-missing">Not set</span>';
+  $('#bankRows').innerHTML = list.length ? list.map(b => `<tr data-id="${b.bankId}">
+    <td class="bm-id">${b.bankId}</td>
+    <td><span class="bm-bank">${bankBadge(b.bankName)}${esc(b.bankName)}</span></td>
+    <td class="bm-no">${esc(b.accountNo)}</td>
+    <td>${b.accountCode ? `<span class="pill ok">${esc(b.accountCode)}</span>` : none}</td>
+    <td>${b.accountName ? esc(b.accountName) : none}</td>
+    <td style="text-align:right"><button class="btn ghost bm-edit" onclick="editBank(${b.bankId})">Edit</button></td></tr>`).join('')
+    : `<tr><td colspan="6" class="bm-empty">${banks.length ? 'No accounts match your search.' : 'No accounts yet. Add one on the left.'}</td></tr>`;
+}
+function editBank(id){
+  const b = banks.find(x => x.bankId === id), tr = document.querySelector(`#bankRows tr[data-id="${id}"]`);
+  const inp = (n, v, w, max) => `<input type="text" name="${n}" value="${esc(v)}" maxlength="${max}" style="min-width:${w}px">`;
+  tr.innerHTML = `<td>${b.bankId}</td><td>${inp('bankName', b.bankName, 90, 100)}</td><td>${esc(b.accountNo)}</td>
+    <td>${inp('accountCode', b.accountCode, 110, 25)}</td><td>${inp('accountName', b.accountName, 320, 200)}</td>
+    <td style="white-space:nowrap"><button class="btn gold" style="padding:5px 12px" onclick="saveBank(${id})">Save</button>
+      <button class="btn ghost" style="padding:5px 12px" onclick="loadBanks()">Cancel</button></td>`;
+}
+async function saveBank(id){
+  const tr = document.querySelector(`#bankRows tr[data-id="${id}"]`), v = n => tr.querySelector(`[name=${n}]`).value;
+  const r = await fetch(`/api/banks/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({bankName:v('bankName'),accountCode:v('accountCode'),accountName:v('accountName')})});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ msg('#bankMsg',`Bank ID ${id} updated.`,true); loadBanks(); }
+  else msg('#bankMsg', d.error || 'Could not update account.');
+}
+$('#bankForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const r = await fetch('/api/banks',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({bankName:f.get('bankName'),accountNo:f.get('accountNo'),
+      accountCode:f.get('accountCode'),accountName:f.get('accountName')})});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ msg('#bankMsg',`Account ${f.get('accountNo')} added.`,true);
+    ['accountNo','accountCode','accountName'].forEach(n => e.target[n].value=''); loadBanks(); }
+  else msg('#bankMsg', d.error || 'Could not add account.');
+};
+
+// ---- SHOW tick box: reveals the Upload Statement and Report tabs ----
+function applyShowExtra(){
+  const on = $('#showExtra').checked;
+  document.querySelectorAll('nav button.extra').forEach(b => b.classList.toggle('hidden', !on));
+  // If an extra tab is open while hiding, go back to Bank Master
+  const active = document.querySelector('nav button.active');
+  if (!on && active?.classList.contains('extra')) document.querySelector('nav button[data-tab="banks"]').click();
+  try { localStorage.setItem('showExtra', on ? '1' : '0'); } catch {}
+}
+try { $('#showExtra').checked = localStorage.getItem('showExtra') === '1'; } catch {}
+$('#showExtra').onchange = applyShowExtra;
+applyShowExtra();
+
+// ---- Report 1: repeated reference numbers ----
+async function loadReport1(){
+  msg('#r1Msg',''); $('#r1Stats').innerHTML = ''; $('#r1Body').innerHTML = '<div class="card">Loading…</div>';
+  const r = await fetch('/api/report/repeated-refs');
+  const groups = await r.json().catch(() => null);
+  if (!r.ok || !groups){ $('#r1Body').innerHTML = ''; return msg('#r1Msg', 'Could not load Entry.'); }
+  if (!groups.length){ $('#r1Body').innerHTML = '<div class="card">No reference number appears more than once.</div>'; return; }
+  r1Groups = groups;
+  const box = (k, v) => `<div style="border:1px solid var(--line);border-radius:10px;padding:6px 12px;background:#fff">
+    <div style="font:600 10px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--muted)">${k}</div>
+    <div style="font:600 16px var(--sans)">${v}</div></div>`;
+  $('#r1Stats').innerHTML = box('Total references', groups.length) +
+                            box('Transactions', groups.reduce((n, g) => n + g.count, 0));
+  [...r1Pick].forEach(k => { if (!groups.some(g => g.referenceNo === k)) r1Pick.delete(k); });
+  $('#r1Body').innerHTML = `
+    <div class="card"><div class="scroll"><table class="grid"><thead><tr><th>#</th>
+      <th>Bank</th><th>Account</th><th>Book date</th><th>Description</th>
+      <th class="num">Credit</th><th class="num">Debit</th><th>Branch</th></tr></thead><tbody>
+    ${groups.map(g => `<tr class="grp"><td colspan="8"><div style="display:flex;align-items:center;gap:12px">
+      <input type="checkbox" class="r1Grp" data-ref="${esc(g.referenceNo)}" ${r1Pick.has(g.referenceNo) ? 'checked' : ''}
+        onchange="this.checked ? r1Pick.add(this.dataset.ref) : r1Pick.delete(this.dataset.ref); r1SyncAll()">
+      <span>Reference No: ${esc(g.referenceNo)}</span>
+      <select title="Exchange for this reference" style="margin-left:auto;font:12px var(--sans);padding:3px 6px"
+        onchange="r1Seg[this.dataset.ref] = this.value" data-ref="${esc(g.referenceNo)}">
+        ${segOptions(r1Seg[g.referenceNo] || '', `Default${$('#r1Segment').value ? ' (' + $('#r1Segment').value + ')' : ''}`)}</select>
+      </div></td></tr>` +
+      g.rows.map((t, i) => `<tr>
+      <td class="num">${i + 1}</td><td>${esc(t.bankName)}</td><td style="white-space:nowrap">${esc(t.accountNo)}</td>
+      <td style="white-space:nowrap">${esc(t.bookDate)}</td><td class="desc">${esc(t.description)}</td>
+      <td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td><td>${esc(t.branch)}</td></tr>`).join('')).join('')}
+    </tbody></table></div></div>`;
+  r1SyncAll();
+}
+
+// Report 1 selection (by reference) and exchange per reference
+let r1Groups = [];
+const r1Pick = new Set(), r1Seg = {};
+function r1TickAll(cb){ r1Groups.forEach(g => cb.checked ? r1Pick.add(g.referenceNo) : r1Pick.delete(g.referenceNo));
+  document.querySelectorAll('.r1Grp').forEach(x => x.checked = cb.checked); }
+function r1SyncAll(){ $('#r1SelAll').checked = r1Groups.length > 0 && r1Groups.every(g => r1Pick.has(g.referenceNo)); }
+
+// R/P CSV from Report 1, same layout as the Report's R/P file:
+// BOOKDATE, receiver Account Name, NARRATION, (blank), AMT, EXCHANGE, payer Account Code, P/R, , , Reference No (K), , , , stamp
+// In each reference, a credit is paired with a debit of the same amount in another account
+// (credit account = receiver, debit account = payer).
+async function downloadRp1(){
+  const sel = r1Groups.filter(g => r1Pick.has(g.referenceNo));
+  if (!sel.length) return alert('Tick one or more references first.');
+  const segOf = g => r1Seg[g.referenceNo] || $('#r1Segment').value;
+  const noSeg = sel.filter(g => !segOf(g));
+  if (noSeg.length) return alert('Choose an exchange for: ' + noSeg.map(g => g.referenceNo).join(', '));
+  const r = await rp1Lines(sel, segOf);
+  if (!r) return;
+  if (!await saveBatchFile(r.lines, r.refs, r.segs)) return;
+  if (r.unpaired.length) alert(`Not in the file (no matching credit and debit between two accounts):\n${r.unpaired.join('\n')}`);
+  r.keys.forEach(x => r1Pick.delete(x));
+  loadReport1();
+}
+
+// Builds the Report 1 R/P lines for groups {referenceNo, rows:[{accountNo, bookDate, description, credit, debit}]}.
+// Used by Report 1 and by "Regenerate file" in Batches, so both give the same file. Returns null after an alert.
+async function rp1Lines(sel, segOf, mode = 'both'){   // mode: both / P / R
+  const list = await (await fetch('/api/banks')).json();
+  const name = Object.fromEntries(list.map(b => [b.accountNo, b.accountName]));
+  const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
+  const q = s => /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  const missing = new Set();
+  const from = (m, what) => no => { if (!m[no]) missing.add(`${no} (Account ${what})`); return q((m[no] || no).trim()); };
+  const an = from(name, 'Name'), ac = from(code, 'Code');
+  const stamp = '04/12/2020 23:31';   // fixed value required in the last column
+  const lines = [], refs = [], keys = [], segs = {}, unpaired = [];
+  for (const g of sel) {
+    const debits = g.rows.filter(t => t.debit), used = new Set();
+    let made = 0;
+    for (const c of g.rows.filter(t => t.credit)) {
+      const d = debits.find(d => !used.has(d) && d.accountNo !== c.accountNo &&
+                                 Math.abs(d.debit).toFixed(2) === Math.abs(c.credit).toFixed(2));
+      if (!d) continue;
+      used.add(d); made++;
+      // Debit = payment (P), credit = receipt (R). Each line: col 2 = the other account's name, col 7 = own account code, col 11 (K) = Reference No.
+      const amt = +Math.abs(c.credit).toFixed(2), ref = q(refId(g.referenceNo));
+      if (mode !== 'R') lines.push([dmy(d.bookDate), an(c.accountNo), q((d.description || '').trim()), '',
+                  amt, segOf(g), ac(d.accountNo), 'P', '', '', ref, '', '', '', stamp].join(','));
+      if (mode !== 'P') lines.push([dmy(c.bookDate), an(d.accountNo), q((c.description || '').trim()), '',
+                  amt, segOf(g), ac(c.accountNo), 'R', '', '', ref, '', '', '', stamp].join(','));
+    }
+    if (!made) { unpaired.push(g.referenceNo); continue; }
+    keys.push(g.referenceNo);
+    // Mark every row's own Reference_No as exported (they can differ when matched by INFT/ in the description)
+    for (const x of new Set([g.referenceNo, ...g.rows.map(t => (t.referenceNo || '').trim())].filter(Boolean))) {
+      refs.push(x); segs[x] = segOf(g);
+    }
+  }
+  if (!lines.length) { alert('No credit/debit pair between two accounts in the selected references.'); return null; }
+  if (missing.size) { alert(`File not created.\n\nAdd these in Bank Master first:\n${[...missing].join('\n')}`); return null; }
+  return {lines, refs, segs, keys, unpaired};
+}
+
+// Rebuild a batch's R/P file from its saved entries (current Report 1 rules, e.g. P and R lines).
+// Nothing is saved; the file gets the batch's number with an R suffix.
+async function regenBatch(batch, ev){
+  ev?.stopPropagation();
+  const rows = await (await fetch('/api/batch-entries?batch=' + batch)).json();
+  if (!rows.length) return alert(`Batch B${batch} has no saved entries to rebuild from.`);
+  const byRef = new Map();
+  rows.forEach(r => { const k = (r.groupKey || r.referenceNo || "").trim();
+    if (!byRef.has(k)) byRef.set(k, {referenceNo: k, segment: r.segment, rows: []}); byRef.get(k).rows.push(r); });
+  // Voucher No: only the ticked references (none ticked = all)
+  const pick = batch === bSel && bRefSel.size && bRefSel.size < byRef.size ? bRefSel : null;
+  const groups = [...byRef.values()].filter(g => !pick || pick.has(g.referenceNo));
+  if (!groups.length) return alert(`The selected vouchers are not in batch B${batch}.`);
+  const vno = !pick ? '' : pick.size === 1 ? [...pick][0] : `${pick.size} vouchers`;
+  // Same exchange as when the file was first generated; older batches are BSE_CASH
+  const r = await rp1Lines(groups, g => g.segment || 'BSE_CASH', $('#bMode').value);
+  if (!r) return;
+  saveCsv(r.lines, `RP B${batch}${vno ? " " + vno : ""}${{P:" P only",R:" R only"}[$("#bMode").value] || ""} regenerated ${new Date().toISOString().slice(0,10)}.csv`);
+  if (r.unpaired.length) alert(`Not in the file (no matching credit and debit between two accounts):\n${r.unpaired.join('\n')}`);
+}
+
+// ---- Upload & preview ----
+let current = null;
+// Which tab's message/preview area is in use: single upload or multiple upload
+let PV = '#preview', MS = '#upMsg';
+const useSingle = () => { PV = '#preview'; MS = '#upMsg'; };
+const useMulti  = () => { PV = '#preview2'; MS = '#upMsg2'; };
+
+// Single-file uploader (original)
+const drop = $('#drop'), fileInput = $('#file');
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) { useSingle(); upload([e.dataTransfer.files[0]]); } };
+fileInput.onchange = () => { if (fileInput.files[0]) { useSingle(); upload([fileInput.files[0]]); } fileInput.value = ''; };
+
+// Multiple-file uploader
+const drop2 = $('#drop2'), fileInput2 = $('#file2');
+drop2.onclick = () => fileInput2.click();
+drop2.ondragover = e => { e.preventDefault(); drop2.classList.add('over'); };
+drop2.ondragleave = () => drop2.classList.remove('over');
+drop2.ondrop = e => { e.preventDefault(); drop2.classList.remove('over'); addFiles(e.dataTransfer.files); };
+fileInput2.onchange = () => { addFiles(fileInput2.files); fileInput2.value = ''; };
+
+// ---- File queue: collect several files, review, then preview them together ----
+let queue = [];
+const okExt = /\.(csv|txt|psv|xls|xlsx)$/i;
+const fileKey = f => f.name + '|' + f.size + '|' + f.lastModified;
+function addFiles(list){
+  useMulti();
+  const bad = [];
+  [...list].forEach(f => {
+    if (!okExt.test(f.name)) return bad.push(f.name);
+    if (!queue.some(q => fileKey(q) === fileKey(f))) queue.push(f);   // same file twice is added once
+  });
+  msg(MS, bad.length ? `Not a supported statement file: ${bad.join(', ')}` : '');
+  renderQueue();
+}
+function removeFile(i){ queue.splice(i, 1); renderQueue(); }
+function clearQueue(){ queue = []; renderQueue(); }
+function renderQueue(){
+  const kb = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
+  $('#queue').innerHTML = !queue.length ? '' : `
+    <table style="margin-top:14px"><thead><tr><th>#</th><th>File</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>
+    ${queue.map((f, i) => `<tr><td>${i + 1}</td><td>${esc(f.name)}</td>
+      <td>${esc(f.name.split('.').pop().toUpperCase())}</td><td class="num">${kb(f.size)}</td>
+      <td><button class="btn ghost" style="padding:4px 10px" onclick="removeFile(${i})">Remove</button></td></tr>`).join('')}
+    </tbody></table>
+    <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px">
+      <button class="btn ghost" onclick="clearQueue()">Clear all</button>
+      <button class="btn ghost" onclick="fileInput2.click()">+ Add more files</button>
+      <button class="btn gold" onclick="useMulti(); upload(queue)">Upload ${queue.length} file${queue.length > 1 ? 's' : ''} &amp; preview</button>
+    </div>`;
+}
+
+async function upload(files){
+  if (!files.length) return msg(MS, 'Add at least one file.');
+  msg(MS,''); $(PV).innerHTML = '<div class="card">Reading statements…</div>';
+  const fd = new FormData(); files.forEach(f => fd.append('files', f)); fd.append('accountNo', $('#upAcct').value);
+  const r = await fetch('/api/preview',{method:'POST',body:fd});
+  const d = await r.json().catch(()=>({}));
+  fileInput.value = '';
+  if (!r.ok){ $(PV).innerHTML=''; return msg(MS, d.error || d.detail || 'Could not read file.'); }
+  current = d; render();
+}
+
+function render(){
+  const accts = current.accounts;
+  let total=0,newRows=0,dups=0,cr=0,dr=0,unknown=0;
+  accts.forEach(a => { if(!a.bankId) unknown++; a.rows.forEach(t => { total++;
+    if (t.duplicate) dups++; else { newRows++; cr += t.credit||0; dr += Math.abs(t.debit||0); } }); });
+
+  const isBal = t => /^(Opening|Closing) Balance$/i.test(t.description||'');
+  let html = `<div class="summary">
+    <div class="stat c-amber"><div class="k">Repeated across files</div><div class="v">${current.repeated||0}</div></div>
+    <div class="stat c-blue"><div class="k">Accounts</div><div class="v">${accts.length}</div></div>
+    <div class="stat c-green"><div class="k">New rows</div><div class="v">${newRows}</div></div>
+    <div class="stat c-slate"><div class="k">Already imported</div><div class="v">${dups}</div></div>
+    <div class="stat c-teal"><div class="k">New credits</div><div class="v">₹ ${fmt(cr)}</div></div>
+    <div class="stat c-rose"><div class="k">New debits</div><div class="v">₹ ${fmt(dr)}</div></div>
+  </div>`;
+
+  accts.forEach(a => {
+    const n = a.rows.filter(t=>!t.duplicate).length;
+    html += `<div class="card"><div class="acct-head">
+      <div><h3>A/c ${esc(a.accountNo)}</h3>
+      <div class="meta">${a.bankId ? esc(a.bankName)+' · Bank ID '+a.bankId : 'Not in Bank Master'}</div></div>
+      <div>${a.bankId ? '<span class="pill ok">Registered</span>' : '<span class="pill warn">New account</span>'}
+        <span class="pill new">${n} new</span> <span class="pill dup">${a.rows.length-n} existing</span></div></div>
+      <div class="scroll"><table><thead><tr><th>Book date</th><th>Description</th><th class="num">Credit</th>
+        <th class="num">Debit</th><th class="num">Balance</th><th>Reference</th><th>Branch</th><th>Status</th></tr></thead><tbody>
+      ${a.rows.map(t=>`<tr class="${t.duplicate?'dup':''} ${isBal(t)?'bal':''}">
+        <td style="white-space:nowrap">${dmy(t.bookDate)}</td><td class="desc">${esc(t.description)}</td>
+        <td class="num cr">${fmt(t.credit)}</td><td class="num dr">${fmt(t.debit)}</td>
+        <td class="num">${fmt(t.ledgerBalance)}</td><td>${esc(t.referenceNo)}</td><td>${esc(t.branch)}</td>
+        <td>${t.duplicate?'<span class="pill dup">Exists</span>':'<span class="pill new">New</span>'}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  });
+
+  html += `<div class="bar">
+    <div>${newRows ? `<strong>${newRows}</strong> new transaction(s) ready to import.` : 'Everything in this file is already imported.'}</div>
+    <div class="row" style="align-items:center">
+      ${unknown ? `<label><input type="checkbox" id="addMissing" checked> Add ${unknown} new account(s) to Bank Master</label>` : ''}
+      <button class="btn ghost" style="color:var(--ink-2)" onclick="cancelPreview()">Cancel</button>
+      <button class="btn gold" id="applyBtn" ${newRows?'':'disabled'} onclick="applyImport()">Import ${newRows} rows</button>
+    </div></div>`;
+  $(PV).innerHTML = html;
+}
+
+function cancelPreview(){ current=null; $(PV).innerHTML=''; msg(MS,''); }
+
+async function applyImport(){
+  if (!confirm('This will DELETE all existing transactions and import only this file. Continue?')) return;
+  const add = $('#addMissing')?.checked ?? false;
+  const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: add,
+    accounts: current.accounts.map(a => ({ accountNo: a.accountNo, bankName: a.bankHint, rows: a.rows.filter(t=>!t.duplicate) }))
+                              .filter(a => a.rows.length) };
+  $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
+  const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ cancelPreview(); clearQueue(); msg(MS,`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.`,true); }
+  else { msg(MS, d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
+}
+
+loadBanks();
+</script>
+</body>
+</html>
