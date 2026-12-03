@@ -10,3 +10,7 @@ AccountsWeb/appsettings.json
 *.xls
 *.xlsx
 *.psv
+
+# Local theme/layout demo pages
+AccountsWeb/wwwroot/*-demo.html
+AccountsWeb/wwwroot/batch-demos.html
