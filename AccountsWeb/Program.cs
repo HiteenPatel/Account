@@ -29,17 +29,17 @@ await using (var c0 = new SqlConnection(cs))
             ALTER TABLE dbo.Exported_Transactions ADD Batch_No INT NULL;
         IF COL_LENGTH('dbo.Exported_Refs','Segment') IS NULL
             ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;", c0).ExecuteNonQueryAsync();
-    // Internal transfers ("Transfer-<account>") imported without a reference get the same
+    // Internal transfers ("Transfer-<account>" or "-<account>") imported without a reference get the same
     // TRF reference the Axis import gives them (date + both accounts + amount), so Entry pairs them.
     // (also converts the older "TRF..." references to the 10-digit form)
     var fix = new List<(long id, string r)>();
     await using (var r0 = await new SqlCommand(@"
         SELECT t.Txn_ID, t.Book_Date, m.Account_No, t.Description, ISNULL(t.Credit, t.Debit)
         FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
-        WHERE t.Description LIKE '%Transfer-[0-9][0-9][0-9][0-9][0-9][0-9]%'", c0).ExecuteReaderAsync())
+        WHERE (t.Description LIKE '%Transfer-[0-9][0-9][0-9][0-9][0-9][0-9]%' OR LTRIM(t.Description) LIKE '-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%')", c0).ExecuteReaderAsync())
         while (await r0.ReadAsync())
         {
-            var to = System.Text.RegularExpressions.Regex.Match(r0.GetString(3), @"Transfer-(\d{6,})").Groups[1].Value;
+            var to = System.Text.RegularExpressions.Regex.Match(r0.GetString(3), Db.TransferPattern).Groups[1].Value;
             if (to == "" || to == r0.GetString(2) || r0.IsDBNull(4)) continue;
             fix.Add((r0.GetInt64(0), Db.TransferRef(r0.GetDateTime(1).ToString("dd-MM-yyyy"), r0.GetString(2), to, r0.GetDecimal(4))));
         }
@@ -225,15 +225,15 @@ app.MapGet("/api/report/repeated-refs", async () =>
                 branch = Str(9), sourceFile = Str(10)
             }));
         }
-    // Axis internal transfers ("Transfer-<account>", reference "TRF..."): when only one side is imported,
+    // Axis internal transfers ("Transfer-<account>" or "-<account>"): when only one side is imported,
     // add the other account's opposite entry so the pair still makes a P and an R line.
     var names = new Dictionary<string, string>();
     await using (var r = await new SqlCommand("SELECT Account_No, Bank_Name FROM dbo.Bank_Master", c).ExecuteReaderAsync())
         while (await r.ReadAsync()) names[r.GetString(0)] = r.GetString(1);
-    foreach (var one in raw.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.description ?? "", @"Transfer-\d{6,}")).GroupBy(x => x.reference).Where(g => g.Count() == 1).ToList())
+    foreach (var one in raw.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.description ?? "", Db.TransferPattern)).GroupBy(x => x.reference).Where(g => g.Count() == 1).ToList())
     {
         dynamic t = one.First().row;
-        var to = System.Text.RegularExpressions.Regex.Match((string?)t.description ?? "", @"Transfer-(\d{6,})").Groups[1].Value;
+        var to = System.Text.RegularExpressions.Regex.Match((string?)t.description ?? "", Db.TransferPattern).Groups[1].Value;
         if (to == "") continue;
         decimal? cr = t.credit, dr = t.debit;
         raw.Add((one.Key, (string?)t.description, new
@@ -564,6 +564,9 @@ static class Db
         return Enumerable.Range(0, rows.Count).Select(i => keys[i].Count > 0 ? label[Find(i)] : "").ToArray();
     }
 
+    // Other account of an internal transfer: "Transfer-<account>" anywhere, or a description starting "-<account>"
+    public const string TransferPattern = @"(?:Transfer|^\s*)-(\d{9,})";
+
     // Reference for an internal transfer, the same on both sides: yyMMdd + last 2 digits of the paying
     // account + last 2 of the receiving one. bookDate is dd-MM-yyyy; amount is the own side (debit negative).
     public static string TransferRef(string bookDate, string own, string other, decimal amount)
@@ -695,9 +698,9 @@ static class StatementParser
             var (dr, cr) = Side(Num(f[4]), f[5]);
             // No reference column: use the UTR/ref embedded in Particulars when there is one
             var refNo = Clean(f[7]) ?? AcctFrom(f[3], @"/((?:[A-Z]{4}[RHN]\d{10,})|\d{12})/");
-            // Internal transfer "Transfer-<account>": the part after '-' is the other account. Both sides
+            // Internal transfer "Transfer-<account>" or "-<account>": the part after '-' is the other account. Both sides
             // get the same reference (date + both accounts + amount) so Report 1 pairs them.
-            var to = AcctFrom(f[3], @"Transfer-(\d{6,})");
+            var to = AcctFrom(f[3], Db.TransferPattern);
             if (to != "" && to != acc.AccountNo && acc.AccountNo != "" && Dmy(f[1]) is string td && (dr ?? cr) is decimal amt)
                 refNo = Db.TransferRef(td, acc.AccountNo, to, dr != null ? -Math.Abs(amt) : Math.Abs(amt));
             acc.Rows.Add(Make(f[1], f[2], f[3], refNo, dr, cr, Num(f[6])) with { Branch = Clean(f[8]) });
