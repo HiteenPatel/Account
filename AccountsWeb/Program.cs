@@ -29,26 +29,8 @@ await using (var c0 = new SqlConnection(cs))
             ALTER TABLE dbo.Exported_Transactions ADD Batch_No INT NULL;
         IF COL_LENGTH('dbo.Exported_Refs','Segment') IS NULL
             ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;", c0).ExecuteNonQueryAsync();
-    // Internal transfers ("Transfer-<account>" or "-<account>") imported without a reference get the same
-    // TRF reference the Axis import gives them (date + both accounts + amount), so Entry pairs them.
-    // (also converts the older "TRF..." references to the 10-digit form)
-    var fix = new List<(long id, string r)>();
-    await using (var r0 = await new SqlCommand(@"
-        SELECT t.Txn_ID, t.Book_Date, m.Account_No, t.Description, ISNULL(t.Credit, t.Debit)
-        FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
-        WHERE (t.Description LIKE '%Transfer-[0-9][0-9][0-9][0-9][0-9][0-9]%' OR LTRIM(t.Description) LIKE '-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%')", c0).ExecuteReaderAsync())
-        while (await r0.ReadAsync())
-        {
-            var to = System.Text.RegularExpressions.Regex.Match(r0.GetString(3), Db.TransferPattern).Groups[1].Value;
-            if (to == "" || to == r0.GetString(2) || r0.IsDBNull(4)) continue;
-            fix.Add((r0.GetInt64(0), Db.TransferRef(r0.GetDateTime(1).ToString("dd-MM-yyyy"), r0.GetString(2), to, r0.GetDecimal(4))));
-        }
-    foreach (var (id, rf) in fix)
-    {
-        var u = new SqlCommand("UPDATE dbo.Bank_Transactions SET Reference_No=@r WHERE Txn_ID=@id", c0);
-        u.Parameters.AddWithValue("@r", rf); u.Parameters.AddWithValue("@id", id);
-        await u.ExecuteNonQueryAsync();
-    }
+    // Internal transfers already in the database get their reference (with same-day counter)
+    await Db.FixTransferRefs(c0);
     // Batches made before the exchange was saved default to BSE_CASH
     await new SqlCommand("UPDATE dbo.Exported_Refs SET Segment='BSE_CASH' WHERE Segment IS NULL", c0).ExecuteNonQueryAsync();
 
@@ -426,6 +408,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
                 inserted++;
             }
         }
+        await Db.FixTransferRefs(c, tx);   // same-day transfer counters need both sides imported
         await tx.CommitAsync();
         return Results.Ok(new { inserted, skipped, exported, deleted, added });
     }
@@ -574,6 +557,39 @@ static class Db
         var d = DateTime.ParseExact(bookDate, "dd-MM-yyyy", CultureInfo.InvariantCulture);
         var (from, to) = amount < 0 ? (own, other) : (other, own);
         return d.ToString("yyMMdd") + from[^2..] + to[^2..];
+    }
+
+    // Sets the reference of every internal transfer ("Transfer-<account>" / "-<account>") in Bank_Transactions.
+    // Several transfers on one day between the same two accounts in the same direction share the base
+    // reference, so each gets a counter: the 1st keeps it, the 2nd gets "2" appended, then "3"...
+    // Each side is numbered in the same order (amount high to low, then entry order), so both sides match.
+    public static async Task FixTransferRefs(SqlConnection c, SqlTransaction? tx = null)
+    {
+        var rows = new List<(long id, string baseRef, decimal amt)>();
+        await using (var r = await new SqlCommand(@"
+            SELECT t.Txn_ID, t.Book_Date, m.Account_No, t.Description, ISNULL(t.Credit, t.Debit)
+            FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+            WHERE (t.Description LIKE '%Transfer-[0-9][0-9][0-9][0-9][0-9][0-9]%'
+                   OR LTRIM(t.Description) LIKE '-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%')", c, tx).ExecuteReaderAsync())
+            while (await r.ReadAsync())
+            {
+                var to = System.Text.RegularExpressions.Regex.Match(r.GetString(3), TransferPattern).Groups[1].Value;
+                if (to == "" || to == r.GetString(2) || r.IsDBNull(4)) continue;
+                rows.Add((r.GetInt64(0), TransferRef(r.GetDateTime(1).ToString("dd-MM-yyyy"), r.GetString(2), to, r.GetDecimal(4)), r.GetDecimal(4)));
+            }
+        // Group by base reference and side (debit = paying account, credit = receiving account)
+        foreach (var side in rows.GroupBy(x => (x.baseRef, x.amt < 0)))
+        {
+            int n = 0;
+            foreach (var x in side.OrderByDescending(x => Math.Abs(x.amt)).ThenBy(x => x.id))
+            {
+                n++;
+                var u = new SqlCommand("UPDATE dbo.Bank_Transactions SET Reference_No=@r WHERE Txn_ID=@id", c, tx);
+                u.Parameters.AddWithValue("@r", n == 1 ? x.baseRef : x.baseRef + n);
+                u.Parameters.AddWithValue("@id", x.id);
+                await u.ExecuteNonQueryAsync();
+            }
+        }
     }
 
     public static async Task<bool> IsExported(SqlConnection c, string? reference, SqlTransaction? tx = null)
