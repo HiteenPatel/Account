@@ -29,6 +29,26 @@ await using (var c0 = new SqlConnection(cs))
             ALTER TABLE dbo.Exported_Transactions ADD Batch_No INT NULL;
         IF COL_LENGTH('dbo.Exported_Refs','Segment') IS NULL
             ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;", c0).ExecuteNonQueryAsync();
+    // Internal transfers ("Transfer-<account>") imported without a reference get the same
+    // TRF reference the Axis import gives them (date + both accounts + amount), so Entry pairs them.
+    // (also converts the older "TRF..." references to the 10-digit form)
+    var fix = new List<(long id, string r)>();
+    await using (var r0 = await new SqlCommand(@"
+        SELECT t.Txn_ID, t.Book_Date, m.Account_No, t.Description, ISNULL(t.Credit, t.Debit)
+        FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+        WHERE t.Description LIKE '%Transfer-[0-9][0-9][0-9][0-9][0-9][0-9]%'", c0).ExecuteReaderAsync())
+        while (await r0.ReadAsync())
+        {
+            var to = System.Text.RegularExpressions.Regex.Match(r0.GetString(3), @"Transfer-(\d{6,})").Groups[1].Value;
+            if (to == "" || to == r0.GetString(2) || r0.IsDBNull(4)) continue;
+            fix.Add((r0.GetInt64(0), Db.TransferRef(r0.GetDateTime(1).ToString("dd-MM-yyyy"), r0.GetString(2), to, r0.GetDecimal(4))));
+        }
+    foreach (var (id, rf) in fix)
+    {
+        var u = new SqlCommand("UPDATE dbo.Bank_Transactions SET Reference_No=@r WHERE Txn_ID=@id", c0);
+        u.Parameters.AddWithValue("@r", rf); u.Parameters.AddWithValue("@id", id);
+        await u.ExecuteNonQueryAsync();
+    }
     // Batches made before the exchange was saved default to BSE_CASH
     await new SqlCommand("UPDATE dbo.Exported_Refs SET Segment='BSE_CASH' WHERE Segment IS NULL", c0).ExecuteNonQueryAsync();
 
@@ -87,7 +107,7 @@ app.MapGet("/api/banks", async () =>
         FROM dbo.Bank_Master m
         LEFT JOIN dbo.Bank_Transactions t ON t.Bank_ID = m.Bank_ID
         GROUP BY m.Bank_ID, m.Bank_Name, m.Account_No, m.Account_Code, m.Account_Name
-        ORDER BY m.Bank_Name, m.Account_No", c);
+        ORDER BY m.Bank_ID", c);
     var list = new List<object>();
     await using var r = await cmd.ExecuteReaderAsync();
     while (await r.ReadAsync())
@@ -205,6 +225,26 @@ app.MapGet("/api/report/repeated-refs", async () =>
                 branch = Str(9), sourceFile = Str(10)
             }));
         }
+    // Axis internal transfers ("Transfer-<account>", reference "TRF..."): when only one side is imported,
+    // add the other account's opposite entry so the pair still makes a P and an R line.
+    var names = new Dictionary<string, string>();
+    await using (var r = await new SqlCommand("SELECT Account_No, Bank_Name FROM dbo.Bank_Master", c).ExecuteReaderAsync())
+        while (await r.ReadAsync()) names[r.GetString(0)] = r.GetString(1);
+    foreach (var one in raw.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.description ?? "", @"Transfer-\d{6,}")).GroupBy(x => x.reference).Where(g => g.Count() == 1).ToList())
+    {
+        dynamic t = one.First().row;
+        var to = System.Text.RegularExpressions.Regex.Match((string?)t.description ?? "", @"Transfer-(\d{6,})").Groups[1].Value;
+        if (to == "") continue;
+        decimal? cr = t.credit, dr = t.debit;
+        raw.Add((one.Key, (string?)t.description, new
+        {
+            referenceNo = (string)one.Key!, bankName = (string?)names.GetValueOrDefault(to), accountNo = (string?)to,
+            bookDate = (string?)t.bookDate, description = (string?)t.description,
+            credit = dr is decimal d ? Math.Abs(d) : (decimal?)null, debit = cr is decimal k ? -Math.Abs(k) : (decimal?)null,
+            ledgerBalance = (decimal?)null, valueDate = (string?)t.valueDate, branch = (string?)null,
+            sourceFile = (string?)"(other side of transfer)"
+        }));
+    }
     var gk = Db.GroupKeys(raw.Select(x => (x.reference, x.description)).ToList());
     var rows = raw.Select((x, i) => (key: gk[i], x.row)).Where(x => x.key != "");
     var groups = rows.GroupBy(x => x.key).Where(g => g.Count() > 1).OrderBy(g => g.Key)
@@ -304,11 +344,11 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                     : t0;
                 // Skip cheque deposits and quarterly tax/interest entries
                 var desc = t.Description ?? "";
-                if (new[] { "CHQ DEP", "QUARTERLY TAX RECOVERED", "QUARTERLY INTEREST CREDIT", "CMS-ARMRCOSBSE", "NEFT RETURN-CLOSED", "CGST-Cheque Book",
+                if (new[] { "CHQ DEP", "QUARTERLY TAX RECOVERED", "QUARTERLY INTEREST CREDIT", "CMS-ARMRCOSBSE", "CGST-Cheque Book",
                             "ARHAM SHARE PRIVATE LIMITED-CBX Internet" }
                         .Any(x => desc.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
                 // Entries whose description starts with these
-                if (new[] { "FT-", "A2AINT01 -" }
+                if (new[] { "FT-", "A2AINT01 -", "NEFT RETURN" }
                         .Any(x => desc.TrimStart().StartsWith(x, StringComparison.OrdinalIgnoreCase))) continue;
                 var key = string.Join("|", acctNo, t.BookDate, t.ReferenceNo?.Trim() ?? t.Description?.Trim(),
                                       t.Credit ?? 0, t.Debit ?? 0, t.LedgerBalance ?? 0);
@@ -348,7 +388,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
 {
     await using var c = await Open();
     await using var tx = (SqlTransaction)await c.BeginTransactionAsync();
-    int inserted = 0, skipped = 0, exported = 0, deleted;
+    int inserted = 0, skipped = 0, exported = 0, added = 0, deleted;
     try
     {
         // Each upload replaces the previous data: clear all transactions first (rolled back if the import fails)
@@ -361,7 +401,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             var idObj = await idCmd.ExecuteScalarAsync();
             int bankId;
             if (idObj is int i) bankId = i;
-            else if (req.AddMissingAccounts)
+            else   // a new account: always added to Bank Master
             {
                 var ins = new SqlCommand(
                     "INSERT dbo.Bank_Master(Bank_Name, Account_No) OUTPUT INSERTED.Bank_ID VALUES(@n,@a)", c, tx);
@@ -369,8 +409,8 @@ app.MapPost("/api/import", async (ImportRequest req) =>
                     : string.IsNullOrWhiteSpace(req.BankName) ? "HDFC" : req.BankName);
                 ins.Parameters.AddWithValue("@a", acc.AccountNo);
                 bankId = (int)(await ins.ExecuteScalarAsync())!;
+                added++;
             }
-            else { skipped += acc.Rows.Count; continue; }
 
             foreach (var t in acc.Rows)
             {
@@ -387,7 +427,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
             }
         }
         await tx.CommitAsync();
-        return Results.Ok(new { inserted, skipped, exported, deleted });
+        return Results.Ok(new { inserted, skipped, exported, deleted, added });
     }
     catch (Exception ex)
     {
@@ -524,6 +564,15 @@ static class Db
         return Enumerable.Range(0, rows.Count).Select(i => keys[i].Count > 0 ? label[Find(i)] : "").ToArray();
     }
 
+    // Reference for an internal transfer, the same on both sides: yyMMdd + last 2 digits of the paying
+    // account + last 2 of the receiving one. bookDate is dd-MM-yyyy; amount is the own side (debit negative).
+    public static string TransferRef(string bookDate, string own, string other, decimal amount)
+    {
+        var d = DateTime.ParseExact(bookDate, "dd-MM-yyyy", CultureInfo.InvariantCulture);
+        var (from, to) = amount < 0 ? (own, other) : (other, own);
+        return d.ToString("yyMMdd") + from[^2..] + to[^2..];
+    }
+
     public static async Task<bool> IsExported(SqlConnection c, string? reference, SqlTransaction? tx = null)
     {
         if (string.IsNullOrWhiteSpace(reference)) return false;
@@ -603,7 +652,7 @@ static class StatementParser
         if (text.Contains("Statement of Account for")) return HdfcParser.Parse(text);
         if (text.Contains("Transaction Date,Transaction Description,Transaction Amount")) return ParseHdfcDetail(text);
         if (text.Contains("S.NO,Transaction Date")) return ParseAxis(text);
-        if (text.Contains("Tran Date,Tran Particular")) return ParseIciciCsv(text);
+        if (text.Contains("Tran Date,Tran Particular") || text.Contains("\"Tran Date\",\"Tran Particular\"")) return ParseIciciCsv(text);
         if (text.Contains("Transaction ID\tValue Date")) return ParseIciciTab(text);
         return ParseTxt(text);
     }
@@ -646,6 +695,11 @@ static class StatementParser
             var (dr, cr) = Side(Num(f[4]), f[5]);
             // No reference column: use the UTR/ref embedded in Particulars when there is one
             var refNo = Clean(f[7]) ?? AcctFrom(f[3], @"/((?:[A-Z]{4}[RHN]\d{10,})|\d{12})/");
+            // Internal transfer "Transfer-<account>": the part after '-' is the other account. Both sides
+            // get the same reference (date + both accounts + amount) so Report 1 pairs them.
+            var to = AcctFrom(f[3], @"Transfer-(\d{6,})");
+            if (to != "" && to != acc.AccountNo && acc.AccountNo != "" && Dmy(f[1]) is string td && (dr ?? cr) is decimal amt)
+                refNo = Db.TransferRef(td, acc.AccountNo, to, dr != null ? -Math.Abs(amt) : Math.Abs(amt));
             acc.Rows.Add(Make(f[1], f[2], f[3], refNo, dr, cr, Num(f[6])) with { Branch = Clean(f[8]) });
         }
         return acc.Rows.Count > 0 ? new() { acc } : new();
@@ -654,12 +708,14 @@ static class StatementParser
     // ICICI CSV: Account Number,Tran Date,Tran Particular,Tran Remarks,Inst Num,Sol,Currency,Dr,Cr,Bal,Branch
     static List<HdfcParser.Account> ParseIciciCsv(string text)
     {
-        var acc = new HdfcParser.Account(AcctFrom(text, @"Ac No:(\d+)"), new(), "ICICI");
+        // One file can hold several accounts (one block each, fields may be quoted)
+        var accts = new Dictionary<string, HdfcParser.Account>();
         foreach (var line in Lines(text))
         {
-            if (!line.StartsWith("Ac No:")) continue;
             var f = HdfcParser.SplitCsv(line);
-            if (f.Count < 11) continue;
+            if (f.Count < 11 || !f[0].Trim().StartsWith("Ac No:")) continue;
+            var no = AcctFrom(f[0], @"Ac No:\s*(\d+)");
+            if (!accts.TryGetValue(no, out var acc)) accts[no] = acc = new HdfcParser.Account(no, new(), "ICICI");
             int n = f.Count;   // particulars may contain commas
             var part = string.Join(",", f.Skip(2).Take(n - 10));
             decimal? dr = Num(f[n - 4]), cr = Num(f[n - 3]);
@@ -667,7 +723,7 @@ static class StatementParser
             if (part.Trim() == "B/F") part = "Opening Balance";
             acc.Rows.Add(Make(f[1], f[1], part, Clean(f[n - 7]) ?? Clean(f[n - 8]), dr, cr, Num(f[n - 2])) with { Branch = Clean(f[n - 1]) });
         }
-        return acc.Rows.Count > 0 ? new() { acc } : new();
+        return accts.Values.Where(a => a.Rows.Count > 0).ToList();
     }
 
     // ICICI tab-separated "Detailed Statement": No, Txn ID, Value Date, Posted, Cheque, Description, Cr/Dr, Amount, Balance

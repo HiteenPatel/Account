@@ -1018,7 +1018,7 @@ function render(){
   html += `<div class="bar">
     <div>${newRows ? `<strong>${newRows}</strong> new transaction(s) ready to import.` : 'Everything in this file is already imported.'}</div>
     <div class="row" style="align-items:center">
-      ${unknown ? `<label><input type="checkbox" id="addMissing" checked> Add ${unknown} new account(s) to Bank Master</label>` : ''}
+      ${unknown ? `<span>${unknown} new account(s) will be added to Bank Master</span>` : ''}
       <button class="btn ghost" style="color:var(--ink-2)" onclick="cancelPreview()">Cancel</button>
       <button class="btn gold" id="applyBtn" ${newRows?'':'disabled'} onclick="applyImport()">Import ${newRows} rows</button>
     </div></div>`;
@@ -1029,14 +1029,13 @@ function cancelPreview(){ current=null; $(PV).innerHTML=''; msg(MS,''); }
 
 async function applyImport(){
   if (!confirm('This will DELETE all existing transactions and import only this file. Continue?')) return;
-  const add = $('#addMissing')?.checked ?? false;
-  const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: add,
+  const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: true,
     accounts: current.accounts.map(a => ({ accountNo: a.accountNo, bankName: a.bankHint, rows: a.rows.filter(t=>!t.duplicate) }))
                               .filter(a => a.rows.length) };
   $('#applyBtn').disabled = true; $('#applyBtn').textContent = 'Importing…';
   const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
-  if (r.ok){ cancelPreview(); clearQueue(); msg(MS,`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.`,true); }
+  if (r.ok){ cancelPreview(); clearQueue(); msg(MS,`Previous data cleared (${d.deleted} row(s)). Imported ${d.inserted} transaction(s). ${d.skipped} skipped. ${d.exported} already exported earlier, not imported.${d.added ? ` ${d.added} new account(s) added to Bank Master.` : ''}`,true); if (d.added) loadBanks(); }
   else { msg(MS, d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
 }
 
