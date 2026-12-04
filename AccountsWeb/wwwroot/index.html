@@ -412,6 +412,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'report' || b.dataset.tab === 'report1');
   if (b.dataset.tab === 'banks') loadBanks();
   if (b.dataset.tab === 'report') loadReport();
+  history.replaceState(null, '', '#' + b.dataset.tab);   // remembered so a refresh stays on this tab
 });
 
 // ---- Batches ----
@@ -596,12 +597,13 @@ async function saveBatchFile(lines, refs, segments){
   return true;
 }
 // Reference id for column K:
-//   "046895588141/BWY/ARVINDMA" -> "046895588141" (part before the first '/')
-//   "HDFCR52026120293831798"    -> "0293831798"   (starts with letters: last 10 digits)
+//   "046895588141/BWY/ARVINDMA" -> "588141" (part before the first '/')
+//   "HDFCR52026120293831798"    -> "831798" (starts with letters: digits only)
+// Column K keeps only the last 6 characters of that id
 const refId = r => {
   const s = (r || '').trim(), h = s.split('/')[0].trim() || s;
-  if (/^[A-Za-z]/.test(h)) { const d = h.replace(/\D/g, ''); if (d.length >= 10) return d.slice(-10); }
-  return h;
+  if (/^[A-Za-z]/.test(h)) { const d = h.replace(/\D/g, ''); if (d.length >= 10) return d.slice(-6); }
+  return h.slice(-6);
 };
 function saveCsv(lines, fileName){
   const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/csv'});
@@ -1039,7 +1041,11 @@ async function applyImport(){
   else { msg(MS, d.detail || d.error || 'Import failed.'); $('#applyBtn').disabled=false; $('#applyBtn').textContent='Retry import'; }
 }
 
-loadBanks();
+// Open the tab in the address (#entry etc.) so a refresh stays on the same page; default Bank Master
+{
+  const saved = document.querySelector(`nav button[data-tab="${location.hash.slice(1)}"]:not(.hidden)`);
+  saved ? saved.click() : loadBanks();
+}
 </script>
 </body>
 </html>
