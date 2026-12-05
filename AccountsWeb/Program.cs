@@ -306,6 +306,40 @@ app.MapPost("/api/exported", async (ExportRequest req) =>
     }
 });
 
+// ---------- Any-format upload: what the smart reader sees in each file (no writes) ----------
+app.MapPost("/api/smart/detect", async (HttpRequest http) =>
+{
+    var form = await http.ReadFormAsync();
+    var overrides = ReadOverrides(form["smart"].FirstOrDefault());
+    var list = new List<object>();
+    for (int fi = 0; fi < form.Files.Count; fi++)
+    {
+        var f = form.Files[fi];
+        var bytes = await ReadAll(f);
+        var ov = fi < overrides.Count ? overrides[fi] : null;
+        int known = 0;
+        if (ov == null)
+            try { known = StatementParser.Parse(f.FileName, new MemoryStream(bytes)).Sum(a => a.Rows.Count); } catch { }
+        try { list.Add(new { known, detected = SmartParser.Detect(f.FileName, bytes, ov) }); }
+        catch (Exception ex) { list.Add(new { known, error = $"{f.FileName}: {ex.Message}" }); }
+    }
+    return Results.Ok(list);
+});
+
+static async Task<byte[]> ReadAll(IFormFile f)
+{
+    using var ms = new MemoryStream();
+    await f.CopyToAsync(ms);
+    return ms.ToArray();
+}
+
+static List<SmartParser.Override?> ReadOverrides(string? json)
+{
+    if (string.IsNullOrWhiteSpace(json)) return new();
+    return System.Text.Json.JsonSerializer.Deserialize<List<SmartParser.Override?>>(json,
+        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
+}
+
 // ---------- Preview (no writes) ----------
 // Accepts one or more files (any supported format). Rows that appear in more than one file
 // (same account + date + reference + amounts + balance) are kept only once.
@@ -323,9 +357,17 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
 
     // Parse files that carry an account number first, so a file without one can borrow it
     var parsedFiles = new List<(string name, List<HdfcParser.Account> accts)>();
-    foreach (var f in form.Files)
+    // Optional per-file column mapping from the any-format page: JSON array in file order (null = automatic)
+    var overrides = ReadOverrides(form["smart"].FirstOrDefault());
+    for (int fi = 0; fi < form.Files.Count; fi++)
     {
-        var accts = StatementParser.Parse(f.FileName, f.OpenReadStream());
+        var f = form.Files[fi];
+        var bytes = await ReadAll(f);
+        var ov = fi < overrides.Count ? overrides[fi] : null;
+        // Known formats use their exact reader; anything else (or a mapping set on the page) uses the smart reader
+        var accts = ov != null ? SmartParser.Parse(f.FileName, bytes, ov)
+                               : StatementParser.Parse(f.FileName, new MemoryStream(bytes));
+        if (accts.Count == 0 && ov == null) accts = SmartParser.Parse(f.FileName, bytes);
         // A statement with no entries (e.g. a quiet day) is skipped, not an error for the whole upload
         if (accts.Count == 0) { emptyFiles.Add(f.FileName); continue; }
         parsedFiles.Add((f.FileName, accts));
