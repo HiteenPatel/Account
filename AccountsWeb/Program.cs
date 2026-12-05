@@ -83,7 +83,34 @@ await using (var c0 = new SqlConnection(cs))
 }
 
 // Which site is this: LIVE or UAT (the page shows a banner for UAT)
-app.MapGet("/api/env", () => Results.Ok(new { env = isUat ? "UAT" : "LIVE", db = isUat ? uatDb : liveDb }));
+// Build stamp: when this version was built (shows which version LIVE and UAT are running)
+string build = File.GetLastWriteTime(System.Reflection.Assembly.GetEntryAssembly()!.Location).ToString("dd-MM-yyyy HH:mm");
+app.MapGet("/api/env", () => Results.Ok(new { env = isUat ? "UAT" : "LIVE", db = isUat ? uatDb : liveDb, build }));
+
+// UAT only: choose which saved changes go to LIVE (see Deploy.cs)
+string repoRoot = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, ".."));
+app.MapGet("/api/uat/changes", () => isUat ? Results.Ok(Deploy.List(repoRoot)) : Results.NotFound());
+app.MapPost("/api/uat/deploy-changes", async (DeployRequest req) =>
+{
+    if (!isUat) return Results.NotFound();
+    var (error, log) = await Task.Run(() => Deploy.Ship(repoRoot, req.Shas ?? new()));
+    return error == null ? Results.Ok(new { started = true, log }) : Results.BadRequest(new { error, log });
+});
+
+// UAT only: is LIVE up, and which version is it running?
+app.MapGet("/api/uat/live-status", async () =>
+{
+    if (!isUat) return Results.NotFound();
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var res = await http.GetAsync("http://127.0.0.1:7579/api/env");
+        // An older live version has no /api/env: it is running, just without a build stamp
+        if (!res.IsSuccessStatusCode) return Results.Ok(new { env = "LIVE", build = (string?)null });
+        return Results.Content(await res.Content.ReadAsStringAsync(), "application/json");
+    }
+    catch { return Results.Ok(new { env = "DOWN" }); }
+});
 
 // UAT only: throw away UAT data and copy the live database over it again
 app.MapPost("/api/uat/refresh", async () =>
@@ -549,6 +576,7 @@ app.Run();
 // ---------- Types ----------
 record BankInput(string? BankName, string? AccountNo, string? AccountCode = null, string? AccountName = null);
 record ExportRequest(string? FileName, List<string> Refs, Dictionary<string, string>? Segments = null);
+record DeployRequest(List<string>? Shas);
 record ImportRequest(string? FileName, string? BankName, bool AddMissingAccounts, List<AccountRows> Accounts);
 record AccountRows(string AccountNo, List<Txn> Rows, string? BankName = null);
 record Txn(string BookDate, string? Description, decimal? LedgerBalance, decimal? Credit, decimal? Debit,

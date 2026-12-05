@@ -235,7 +235,22 @@
 <body>
 <div id="uatBar" style="display:none;background:#f59e0b;color:#1f2937;font:600 12px var(--sans);padding:4px 14px;align-items:center;gap:12px">
   <span>UAT / TEST SITE &mdash; changes here do not touch live data (database <b id="uatDb"></b>)</span>
-  <button id="uatRefresh" style="margin-left:auto;padding:2px 10px;font-size:12px">Copy live data into UAT</button>
+  <span id="verInfo" style="margin-left:auto;font-weight:500"></span>
+  <button id="uatRefresh" style="padding:2px 10px;font-size:12px">Copy live data into UAT</button>
+  <button id="deployLive" style="padding:2px 10px;font-size:12px;background:#b91c1c;color:#fff;border:0;border-radius:4px;cursor:pointer">Deploy changes to LIVE&hellip;</button>
+</div>
+<!-- UAT: choose which saved changes go to LIVE -->
+<div id="depDlg" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(15,23,42,.45);align-items:flex-start;justify-content:center;padding-top:6vh">
+  <div style="background:#fff;border-radius:14px;width:min(900px,94vw);max-height:84vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px">
+      <b style="font-size:17px">Deploy changes to LIVE</b><span id="depLiveAt" style="color:var(--ink-2);font-size:12.5px"></span>
+      <button onclick="$('#depDlg').style.display='none'" style="margin-left:auto;background:none;border:0;font-size:18px;cursor:pointer;color:var(--muted)">&#10005;</button></div>
+    <div id="depBody" style="padding:12px 20px;overflow:auto"></div>
+    <div style="padding:12px 20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px">
+      <label style="font-size:13px"><input type="checkbox" id="depAll"> Select all</label>
+      <span id="depMsg" style="font-size:13px"></span>
+      <button class="btn gold" id="depGo" style="margin-left:auto" disabled>Deploy selected</button></div>
+  </div>
 </div>
 <header>
   <h1>Accounts <span>·</span> Ledger</h1>
@@ -406,6 +421,57 @@ fetch('/api/env').then(r => r.json()).then(e => {
   document.title = '[UAT] ' + document.title;
   $('#uatDb').textContent = e.db;
   $('#uatBar').style.display = 'flex';
+  // Which version UAT and LIVE run
+  const showVer = async () => {
+    const l = await (await fetch('/api/uat/live-status')).json().catch(() => ({ env: 'DOWN' }));
+    const same = l.build && l.build === e.build;
+    $('#verInfo').innerHTML = `UAT build ${esc(e.build)} &middot; LIVE ${l.env === 'DOWN' ? '<b>not running</b>' : 'build ' + esc(l.build || 'older (no stamp)')}`
+      + (same ? ' &#10003; same' : '');
+    return l;
+  };
+  showVer();
+  // ---- Choose which changes go to LIVE ----
+  const depMsg = (t, bad) => { $('#depMsg').innerHTML = t; $('#depMsg').style.color = bad ? 'var(--red)' : 'var(--ink-2)'; };
+  const picked = () => [...document.querySelectorAll('#depBody input[data-sha]:checked')].map(x => x.dataset.sha);
+  const syncGo = () => { const n = picked().length; $('#depGo').disabled = !n; $('#depGo').textContent = n ? `Deploy ${n} change(s)` : 'Deploy selected'; };
+  $('#deployLive').onclick = async () => {
+    $('#depDlg').style.display = 'flex'; depMsg(''); $('#depAll').checked = false;
+    $('#depBody').innerHTML = 'Loading changes…';
+    const d = await (await fetch('/api/uat/changes')).json().catch(() => null);
+    if (!d) { $('#depBody').innerHTML = '<span style="color:var(--red)">Could not read the list of changes.</span>'; return; }
+    $('#depLiveAt').textContent = d.liveAt ? 'LIVE has up to: ' + d.liveAt : '';
+    const warn = d.notSaved.length ? `<div style="background:#fef3c7;color:#92400e;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12.5px">
+        <b>${d.notSaved.length} file(s) have edits that are not saved as a change yet</b>, so they can't be chosen:
+        ${d.notSaved.slice(0,8).map(esc).join(', ')}${d.notSaved.length>8?'…':''}</div>` : '';
+    $('#depBody').innerHTML = warn + (d.changes.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
+        <tr style="color:var(--ink-2);text-align:left"><th></th><th>Change</th><th>When</th><th>Files</th></tr>
+        ${d.changes.map(c => `<tr style="border-top:1px solid var(--line);vertical-align:top">
+          <td style="padding:7px 6px"><input type="checkbox" data-sha="${esc(c.sha)}"></td>
+          <td style="padding:7px 6px"><b>${esc(c.title)}</b><br><span style="color:var(--muted);font-family:Consolas,monospace">${esc(c.short)}</span></td>
+          <td style="padding:7px 6px;white-space:nowrap;color:var(--ink-2)">${esc(c.date)}</td>
+          <td style="padding:7px 6px;color:var(--ink-2);font-size:12px">${c.files.map(esc).join('<br>')}</td></tr>`).join('')}</table>
+        <p style="color:var(--ink-2);font-size:12px">Changes are applied oldest first. If a change needs an earlier one you did not tick, nothing is deployed and you are told which.</p>`
+      : '<p>Nothing waiting: LIVE already has every saved change.</p>');
+    document.querySelectorAll('#depBody input[data-sha]').forEach(x => x.onchange = syncGo);
+    syncGo();
+  };
+  $('#depAll').onchange = () => { document.querySelectorAll('#depBody input[data-sha]').forEach(x => x.checked = $('#depAll').checked); syncGo(); };
+  $('#depGo').onclick = async () => {
+    const shas = picked();
+    if (!confirm(`Put ${shas.length} chosen change(s) on the LIVE site now?\n\nLive restarts and is down for a few seconds. Live data is not changed.\nThe current live version is kept as a backup (rollback-live.bat).`)) return;
+    const before = (await (await fetch('/api/uat/live-status')).json().catch(() => ({}))).build;
+    $('#depGo').disabled = true; depMsg('Applying and building the chosen changes… (about a minute)');
+    const r = await fetch('/api/uat/deploy-changes', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ shas }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { depMsg(esc(d.error || 'Deploy failed.'), true); syncGo(); return; }
+    depMsg('Built. Restarting LIVE…');
+    for (let i = 0; i < 60; i++) {
+      await new Promise(res => setTimeout(res, 2000));
+      const l = await showVer();
+      if (l.build && l.build !== before) { await $('#deployLive').onclick(); depMsg(`&#10003; LIVE is running the new version (build ${esc(l.build)}).`); return; }
+    }
+    depMsg('LIVE has not come back yet. Check the "Accounts LIVE" window and deploy-live.log.', true);
+  };
   $('#uatRefresh').onclick = async () => {
     if (!confirm('Replace ALL UAT data with a fresh copy of live data?')) return;
     const b = $('#uatRefresh'); b.disabled = true; b.textContent = 'Copying...';
