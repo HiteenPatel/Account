@@ -1048,6 +1048,8 @@ function render(){
       <button class="btn ghost" style="color:var(--ink-2)" onclick="cancelPreview()">Cancel</button>
       <button class="btn gold" id="applyBtn" ${newRows?'':'disabled'} onclick="applyImport()">Import ${newRows} rows</button>
     </div></div>`;
+  if (current.emptyFiles?.length)
+    html = `<div class="bar" style="background:#fef3c7;color:#92400e">No transactions in ${current.emptyFiles.map(esc).join(', ')} &mdash; skipped.</div>` + html;
   $(PV).innerHTML = html;
 }
 

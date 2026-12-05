@@ -319,16 +319,19 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
     var seen = new HashSet<string>();
     var needAccount = new List<string>();
     int repeated = 0;
+    var emptyFiles = new List<string>();
 
     // Parse files that carry an account number first, so a file without one can borrow it
     var parsedFiles = new List<(string name, List<HdfcParser.Account> accts)>();
     foreach (var f in form.Files)
     {
         var accts = StatementParser.Parse(f.FileName, f.OpenReadStream());
-        if (accts.Count == 0)
-            return Results.BadRequest(new { error = $"No transactions found in {f.FileName}." });
+        // A statement with no entries (e.g. a quiet day) is skipped, not an error for the whole upload
+        if (accts.Count == 0) { emptyFiles.Add(f.FileName); continue; }
         parsedFiles.Add((f.FileName, accts));
     }
+    if (parsedFiles.Count == 0)
+        return Results.BadRequest(new { error = $"No transactions found in {string.Join(", ", emptyFiles)}." });
     var knownAccts = parsedFiles.SelectMany(p => p.accts).Select(a => a.AccountNo).Where(a => a != "").Distinct().ToList();
 
     foreach (var (name, accts) in parsedFiles.OrderBy(p => p.accts.Any(a => a.AccountNo == "")))
@@ -387,7 +390,7 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
         result.Add(new { accountNo = acc.AccountNo, bankId, bankName, bankHint = acc.BankHint, rows });
     }
     return Results.Ok(new { fileName = string.Join(", ", form.Files.Select(f => f.FileName)),
-                            fileCount = form.Files.Count, repeated, accounts = result });
+                            fileCount = form.Files.Count, repeated, emptyFiles, accounts = result });
 }).DisableAntiforgery();
 
 // ---------- Import (writes, in one transaction) ----------
@@ -726,6 +729,7 @@ static class StatementParser
         var text = new StreamReader(s).ReadToEnd();
         if (text.Contains("Statement of Account for")) return HdfcParser.Parse(text);
         if (text.Contains("Transaction Date,Transaction Description,Transaction Amount")) return ParseHdfcDetail(text);
+        if (text.Contains("Transaction Date,Description,Amount,C.D.Falg")) return ParseHdfcFlag(text);
         if (text.Contains("S.NO,Transaction Date")) return ParseAxis(text);
         if (text.Contains("Tran Date,Tran Particular") || text.Contains("\"Tran Date\",\"Tran Particular\"")) return ParseIciciCsv(text);
         if (text.Contains("Transaction ID\tValue Date")) return ParseIciciTab(text);
@@ -755,6 +759,25 @@ static class StatementParser
             var desc = string.Join(",", f.Skip(1).Take(n - 7));
             var (dr, cr) = Side(Num(f[n - 6]), f[n - 5]);
             acc.Rows.Add(Make(f[0], f[n - 3], desc, f[n - 4], dr, cr, Num(f[n - 1])) with { Branch = Clean(f[n - 2]) });
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    // HDFC "Statement of Account" (newer export, no balance column):
+    // Transaction Date,Description,Amount,C.D.Falg,Reference No,Value Date,Branch Name
+    static List<HdfcParser.Account> ParseHdfcFlag(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Account No\s*:\s*(\d+)"), new(), "HDFC");
+        foreach (var line in Lines(text))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(line, @"^\d{2}/\d{2}/\d{4}")) continue;
+            var f = HdfcParser.SplitCsv(line);
+            if (f.Count > 7 && f[^1].Trim() == "") f.RemoveAt(f.Count - 1);   // rows end with a stray comma
+            if (f.Count < 7) continue;
+            int n = f.Count;   // description may contain commas: take fixed columns from both ends
+            var desc = string.Join(",", f.Skip(1).Take(n - 6));
+            var (dr, cr) = Side(Num(f[n - 5]), f[n - 4]);
+            acc.Rows.Add(Make(f[0], f[n - 2], desc, f[n - 3], dr, cr, null) with { Branch = Clean(f[n - 1]) });
         }
         return acc.Rows.Count > 0 ? new() { acc } : new();
     }
