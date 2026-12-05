@@ -1,5 +1,7 @@
 @echo off
 setlocal
+title Accounts LIVE - port 7579
+color 0A
 set PORT=7579
 cd /d "%~dp0AccountsWeb"
 

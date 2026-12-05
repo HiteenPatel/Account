@@ -1,4 +1,6 @@
 # build output
+publish-uat/
+uat-build/
 bin/
 obj/
 # secrets (connection string with SQL password)

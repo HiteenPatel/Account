@@ -6,6 +6,20 @@ var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 string cs = builder.Configuration.GetConnectionString("Accounts")!;
 
+// UAT: same code, own port, own database (<live name>_UAT). Start it with start-uat.bat.
+bool isUat = app.Environment.IsEnvironment("UAT");
+string liveDb = new SqlConnectionStringBuilder(cs).InitialCatalog;
+string uatDb = liveDb + "_UAT";
+if (isUat)
+{
+    cs = new SqlConnectionStringBuilder(cs) { InitialCatalog = uatDb }.ConnectionString;
+    // First UAT start: make the UAT database as a copy of live
+    await using var m = new SqlConnection(new SqlConnectionStringBuilder(cs) { InitialCatalog = "master" }.ConnectionString);
+    await m.OpenAsync();
+    var exists = await new SqlCommand($"SELECT DB_ID(N'{uatDb.Replace("'", "''")}')", m).ExecuteScalarAsync();
+    if (exists is DBNull or null) await Uat.CopyLive(cs, liveDb, uatDb);
+}
+
 // Create the exported-references table if the database predates it
 await using (var c0 = new SqlConnection(cs))
 {
@@ -67,6 +81,17 @@ await using (var c0 = new SqlConnection(cs))
         UPDATE dbo.Export_Batches SET File_Name = REPLACE(File_Name, ' (earlier export)', '')
             WHERE File_Name LIKE '% (earlier export)';", c0).ExecuteNonQueryAsync();
 }
+
+// Which site is this: LIVE or UAT (the page shows a banner for UAT)
+app.MapGet("/api/env", () => Results.Ok(new { env = isUat ? "UAT" : "LIVE", db = isUat ? uatDb : liveDb }));
+
+// UAT only: throw away UAT data and copy the live database over it again
+app.MapPost("/api/uat/refresh", async () =>
+{
+    if (!isUat) return Results.NotFound();
+    await Uat.CopyLive(cs, liveDb, uatDb);
+    return Results.Ok(new { ok = true });
+});
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -483,6 +508,37 @@ record ImportRequest(string? FileName, string? BankName, bool AddMissingAccounts
 record AccountRows(string AccountNo, List<Txn> Rows, string? BankName = null);
 record Txn(string BookDate, string? Description, decimal? LedgerBalance, decimal? Credit, decimal? Debit,
            string? ValueDate, string? ReferenceNo, string? Branch);
+
+static class Uat
+{
+    // Copies the live database into the UAT database (backup + restore on the SQL server).
+    // Live is only read (COPY_ONLY backup); the UAT database is replaced.
+    public static async Task CopyLive(string uatCs, string liveDb, string uatDb)
+    {
+        string L = liveDb.Replace("]", "]]"), U = uatDb.Replace("]", "]]");
+        string Ls = liveDb.Replace("'", "''"), Us = uatDb.Replace("'", "''");
+        SqlConnection.ClearAllPools();
+        await using var m = new SqlConnection(new SqlConnectionStringBuilder(uatCs) { InitialCatalog = "master" }.ConnectionString);
+        await m.OpenAsync();
+        var sql = $@"
+            DECLARE @bk NVARCHAR(500) = CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS NVARCHAR(400));
+            IF RIGHT(@bk,1) <> '\' SET @bk += '\';
+            SET @bk += N'{Ls}_to_UAT.bak';
+            DECLARE @data NVARCHAR(400) = CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(400));
+            DECLARE @log  NVARCHAR(400) = CAST(SERVERPROPERTY('InstanceDefaultLogPath')  AS NVARCHAR(400));
+            BACKUP DATABASE [{L}] TO DISK = @bk WITH COPY_ONLY, INIT;
+            IF DB_ID(N'{Us}') IS NOT NULL ALTER DATABASE [{U}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+            DECLARE @sql NVARCHAR(MAX) = N'RESTORE DATABASE [{U}] FROM DISK = @bk WITH REPLACE';
+            SELECT @sql += N', MOVE N''' + REPLACE(name,'''','''''') + N''' TO N'''
+                + CASE type WHEN 1 THEN @log ELSE @data END + N'{Us}_' + REPLACE(name,'''','''''')
+                + CASE type WHEN 1 THEN N'.ldf' ELSE N'.mdf' END + N''''
+                FROM sys.master_files WHERE database_id = DB_ID(N'{Ls}');
+            EXEC sp_executesql @sql, N'@bk NVARCHAR(500)', @bk;
+            ALTER DATABASE [{U}] SET MULTI_USER;";
+        await new SqlCommand(sql, m) { CommandTimeout = 900 }.ExecuteNonQueryAsync();
+        SqlConnection.ClearAllPools();
+    }
+}
 
 static class Db
 {

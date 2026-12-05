@@ -233,6 +233,10 @@
 </style>
 </head>
 <body>
+<div id="uatBar" style="display:none;background:#f59e0b;color:#1f2937;font:600 12px var(--sans);padding:4px 14px;align-items:center;gap:12px">
+  <span>UAT / TEST SITE &mdash; changes here do not touch live data (database <b id="uatDb"></b>)</span>
+  <button id="uatRefresh" style="margin-left:auto;padding:2px 10px;font-size:12px">Copy live data into UAT</button>
+</div>
 <header>
   <h1>Accounts <span>·</span> Ledger</h1>
   <nav>
@@ -396,6 +400,19 @@
 <script>
 const $ = s => document.querySelector(s);
 
+// ---- LIVE / UAT: show an orange bar on the UAT site ----
+fetch('/api/env').then(r => r.json()).then(e => {
+  if (e.env !== 'UAT') return;
+  document.title = '[UAT] ' + document.title;
+  $('#uatDb').textContent = e.db;
+  $('#uatBar').style.display = 'flex';
+  $('#uatRefresh').onclick = async () => {
+    if (!confirm('Replace ALL UAT data with a fresh copy of live data?')) return;
+    const b = $('#uatRefresh'); b.disabled = true; b.textContent = 'Copying...';
+    const r = await fetch('/api/uat/refresh', { method: 'POST' });
+    if (r.ok) location.reload(); else { alert('Copy failed: ' + await r.text()); b.disabled = false; b.textContent = 'Copy live data into UAT'; }
+  };
+}).catch(() => {});
 const fmt = v => v == null ? '' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const dmy = s => (s ?? '').replace(/-/g, '/');
 const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
