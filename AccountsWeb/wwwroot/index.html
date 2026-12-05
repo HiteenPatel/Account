@@ -246,7 +246,8 @@
     <button data-tab="upload" class="extra hidden">Upload Statement</button>
     <button data-tab="report" class="extra hidden">Report</button>
   </nav>
-  <label title="Show Upload Statement and Report" style="margin-left:-24px;align-self:center;display:flex;align-items:center;gap:4px;color:#a7f3d0;font:500 10px var(--sans);letter-spacing:1px;cursor:pointer">
+  <!-- SHOW toggle: hidden for now. To bring it back, set SHOW_TOGGLE_ENABLED = true in the script. -->
+  <label id="showExtraWrap" title="Show Upload Statement and Report" style="margin-left:-24px;align-self:center;display:none;align-items:center;gap:4px;color:#a7f3d0;font:500 10px var(--sans);letter-spacing:1px;cursor:pointer">
     <input type="checkbox" id="showExtra" style="width:12px;height:12px;margin:0"> SHOW</label>
 </header>
 
@@ -394,6 +395,7 @@
 
 <script>
 const $ = s => document.querySelector(s);
+
 const fmt = v => v == null ? '' : Number(v).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const dmy = s => (s ?? '').replace(/-/g, '/');
 const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -796,7 +798,12 @@ function applyShowExtra(){
   if (!on && active?.classList.contains('extra')) document.querySelector('nav button[data-tab="banks"]').click();
   try { localStorage.setItem('showExtra', on ? '1' : '0'); } catch {}
 }
-try { $('#showExtra').checked = localStorage.getItem('showExtra') === '1'; } catch {}
+// Set to true to show the SHOW tick box again (Upload Statement / Report tabs).
+const SHOW_TOGGLE_ENABLED = false;
+if (SHOW_TOGGLE_ENABLED) {
+  $('#showExtraWrap').style.display = 'flex';
+  try { $('#showExtra').checked = localStorage.getItem('showExtra') === '1'; } catch {}
+}
 $('#showExtra').onchange = applyShowExtra;
 applyShowExtra();
 
