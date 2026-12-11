@@ -32,7 +32,7 @@ await using (var c0 = new SqlConnection(cs))
             Archive_ID BIGINT IDENTITY(1,1) PRIMARY KEY, Txn_ID BIGINT NULL, Bank_ID INT NOT NULL,
             Book_Date DATE NOT NULL, Description NVARCHAR(500) NULL, Ledger_Balance DECIMAL(18,2) NULL,
             Credit DECIMAL(18,2) NULL, Debit DECIMAL(18,2) NULL, Value_Date DATE NULL,
-            Reference_No VARCHAR(50) NULL, Transaction_Branch NVARCHAR(100) NULL, Source_File NVARCHAR(260) NULL,
+            Reference_No VARCHAR(50) NULL, Transaction_Branch NVARCHAR(100) NULL, Source_File NVARCHAR(MAX) NULL,
             Exported_At DATETIME2 NOT NULL DEFAULT SYSDATETIME());
         IF OBJECT_ID('dbo.Export_Batches') IS NULL
         CREATE TABLE dbo.Export_Batches (Batch_No INT IDENTITY(1,1) PRIMARY KEY,
@@ -42,9 +42,17 @@ await using (var c0 = new SqlConnection(cs))
         IF COL_LENGTH('dbo.Exported_Transactions','Batch_No') IS NULL
             ALTER TABLE dbo.Exported_Transactions ADD Batch_No INT NULL;
         IF COL_LENGTH('dbo.Exported_Refs','Segment') IS NULL
-            ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;", c0).ExecuteNonQueryAsync();
+            ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;
+        -- Source_File holds every uploaded file name joined together, which can exceed 260 characters
+        IF COL_LENGTH('dbo.Bank_Transactions','Source_File') <> -1
+            ALTER TABLE dbo.Bank_Transactions ALTER COLUMN Source_File NVARCHAR(MAX) NULL;
+        IF COL_LENGTH('dbo.Exported_Transactions','Source_File') <> -1
+            ALTER TABLE dbo.Exported_Transactions ALTER COLUMN Source_File NVARCHAR(MAX) NULL;", c0).ExecuteNonQueryAsync();
     // Internal transfers already in the database get their reference (with same-day counter)
     await Db.FixTransferRefs(c0);
+    await Db.FixIftRefs(c0);
+    // Entries now skipped on import are removed if they were imported earlier
+    await new SqlCommand("DELETE FROM dbo.Bank_Transactions WHERE Description LIKE '%Outward Chq RTN Charges%'", c0).ExecuteNonQueryAsync();
     // Batches made before the exchange was saved default to BSE_CASH
     await new SqlCommand("UPDATE dbo.Exported_Refs SET Segment='BSE_CASH' WHERE Segment IS NULL", c0).ExecuteNonQueryAsync();
 
@@ -424,7 +432,7 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                 // Skip cheque deposits and quarterly tax/interest entries
                 var desc = t.Description ?? "";
                 if (new[] { "CHQ DEP", "QUARTERLY TAX RECOVERED", "QUARTERLY INTEREST CREDIT", "CMS-ARMRCOSBSE", "CGST-Cheque Book",
-                            "ARHAM SHARE PRIVATE LIMITED-CBX Internet" }
+                            "ARHAM SHARE PRIVATE LIMITED-CBX Internet", "Outward Chq RTN Charges" }
                         .Any(x => desc.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
                 // Entries whose description starts with these
                 if (new[] { "FT-", "A2AINT01 -", "NEFT RETURN" }
@@ -434,6 +442,33 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                 if (seen.Add(key)) target.Rows.Add(t); else repeated++;
             }
         }
+
+    // A bounced RTGS ("RTGS-RETURN-/RETURN/<ref>...-<ref>") nets to zero with its original "RTGS Dr-...-<ref>-..." debit:
+    // drop the return credit and the matching debit (same reference, same amount) so neither reaches the ledger.
+    foreach (var acc in merged)
+    {
+        var returns = acc.Rows.Where(r => (r.Description ?? "").TrimStart()
+                              .StartsWith("RTGS-RETURN", StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var ret in returns)
+        {
+            var retRef = (ret.Description ?? "").Split('-', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                                .LastOrDefault() ?? "";
+            if (retRef.Length < 8) continue;   // no usable reference: leave both rows for the user to see
+            var orig = acc.Rows.FirstOrDefault(r => r != ret && (r.Debit ?? 0) != 0
+                && Math.Abs(r.Debit ?? 0) == Math.Abs(ret.Credit ?? 0)
+                && (string.Equals(r.ReferenceNo?.Trim(), retRef, StringComparison.OrdinalIgnoreCase)
+                    || (r.Description ?? "").Contains(retRef, StringComparison.OrdinalIgnoreCase)));
+            if (orig == null) continue;
+            // Bank-to-bank (contra): if this reference also appears in another of our accounts, keep both rows
+            bool contra = merged.Any(o => o != acc && o.Rows.Any(r =>
+                string.Equals(r.ReferenceNo?.Trim(), retRef, StringComparison.OrdinalIgnoreCase)
+                || (r.Description ?? "").Contains(retRef, StringComparison.OrdinalIgnoreCase)));
+            if (contra) continue;
+            acc.Rows.Remove(orig);
+            acc.Rows.Remove(ret);
+            app.Logger.LogInformation("Dropped returned RTGS {Ref} ({Amount}) on {Account}", retRef, ret.Credit, acc.AccountNo);
+        }
+    }
 
     if (needAccount.Count > 0)
         return Results.BadRequest(new { error = $"{string.Join(", ", needAccount)} has no account number. Select the account and upload again.", needAccount = true });
@@ -505,6 +540,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
                 inserted++;
             }
         }
+        await Db.FixIftRefs(c, tx);         // INB/IFT pairs matched by date + amount
         await Db.FixTransferRefs(c, tx);   // same-day transfer counters need both sides imported
         await tx.CommitAsync();
         return Results.Ok(new { inserted, skipped, exported, deleted, added });
@@ -719,6 +755,70 @@ static class Db
                 await u.ExecuteNonQueryAsync();
             }
         }
+    }
+
+    // "INB/IFT/..." entries carry no reference number. A credit and a debit with the same book date and
+    // amount, in two different accounts, are the two sides of one transfer: both get the reference
+    // "IFT" + yy + ddMM + 2-digit counter for that day (e.g. IFT26071201), so Report 1 pairs them and the
+    // file's 6-character Reference No (last 6) is ddMMnn. Pairs are numbered by amount (high to low), then
+    // entry order. A number already exported is reused only by a pair of the same amount (the same transfer,
+    // which is then removed again like any exported entry); a different pair skips to the next free number.
+    public static async Task FixIftRefs(SqlConnection c, SqlTransaction? tx = null)
+    {
+        var rows = new List<(long id, DateTime date, string acct, decimal cr, decimal dr)>();
+        await using (var r = await new SqlCommand(@"
+            SELECT t.Txn_ID, t.Book_Date, m.Account_No, ISNULL(t.Credit,0), ISNULL(t.Debit,0)
+            FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+            WHERE LTRIM(t.Description) LIKE 'INB/IFT/%'
+              AND (t.Reference_No IS NULL OR LTRIM(RTRIM(t.Reference_No)) = '' OR t.Reference_No LIKE '%IFT%')
+            ORDER BY t.Txn_ID", c, tx).ExecuteReaderAsync())
+            while (await r.ReadAsync())
+                rows.Add((r.GetInt64(0), r.GetDateTime(1), r.GetString(2), r.GetDecimal(3), r.GetDecimal(4)));
+
+        // IFT references exported earlier, with their amount
+        var exported = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        await using (var r = await new SqlCommand(@"
+            SELECT Reference_No, MAX(ABS(ISNULL(Credit, Debit))) FROM dbo.Exported_Transactions
+            WHERE Reference_No LIKE 'IFT%' GROUP BY Reference_No", c, tx).ExecuteReaderAsync())
+            while (await r.ReadAsync()) if (!r.IsDBNull(1)) exported[r.GetString(0)] = r.GetDecimal(1);
+
+        var refOf = new Dictionary<long, string?>();
+        foreach (var x in rows) refOf[x.id] = null;
+        foreach (var day in rows.GroupBy(x => x.date))
+        {
+            var pairs = new List<(decimal amt, long crId, long drId)>();
+            foreach (var amtGrp in day.GroupBy(x => Math.Abs(x.cr != 0 ? x.cr : x.dr)).Where(g => g.Key != 0))
+            {
+                var debits = amtGrp.Where(x => x.cr == 0 && x.dr != 0).ToList();
+                foreach (var cr in amtGrp.Where(x => x.cr != 0))
+                {
+                    var dr = debits.FirstOrDefault(d => d.acct != cr.acct);
+                    if (dr.id == 0) continue;
+                    debits.Remove(dr);
+                    pairs.Add((amtGrp.Key, cr.id, dr.id));
+                }
+            }
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var prefix = "IFT" + day.Key.ToString("yy") + day.Key.ToString("ddMM");
+            foreach (var p in pairs.OrderByDescending(p => p.amt).ThenBy(p => Math.Min(p.crId, p.drId)))
+            {
+                string refNo; int n = 0;
+                do refNo = prefix + (++n).ToString("00");
+                while (used.Contains(refNo) || (exported.TryGetValue(refNo, out var ea) && ea != p.amt));
+                used.Add(refNo);
+                refOf[p.crId] = refNo; refOf[p.drId] = refNo;
+            }
+        }
+        foreach (var (id, refNo) in refOf)
+        {
+            var u = new SqlCommand("UPDATE dbo.Bank_Transactions SET Reference_No=@r WHERE Txn_ID=@id", c, tx);
+            u.Parameters.AddWithValue("@r", (object?)refNo ?? DBNull.Value);
+            u.Parameters.AddWithValue("@id", id);
+            await u.ExecuteNonQueryAsync();
+        }
+        await new SqlCommand(@"DELETE t FROM dbo.Bank_Transactions t
+            WHERE t.Reference_No LIKE 'IFT%' AND EXISTS (SELECT 1 FROM dbo.Exported_Refs e WHERE e.Reference_No = t.Reference_No)",
+            c, tx).ExecuteNonQueryAsync();
     }
 
     public static async Task<bool> IsExported(SqlConnection c, string? reference, SqlTransaction? tx = null)

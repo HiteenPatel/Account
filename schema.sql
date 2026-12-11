@@ -26,7 +26,7 @@ CREATE TABLE dbo.Bank_Transactions (
     Value_Date         DATE NULL,
     Reference_No       VARCHAR(50) NULL,
     Transaction_Branch NVARCHAR(100) NULL,
-    Source_File        NVARCHAR(260) NULL
+    Source_File        NVARCHAR(MAX) NULL
 );
 GO
 -- Reference numbers already written to an R/P CSV; hidden from the Report afterwards
@@ -50,7 +50,7 @@ CREATE TABLE dbo.Exported_Transactions (
     Value_Date         DATE NULL,
     Reference_No       VARCHAR(50) NULL,
     Transaction_Branch NVARCHAR(100) NULL,
-    Source_File        NVARCHAR(260) NULL,
+    Source_File        NVARCHAR(MAX) NULL,
     Exported_At        DATETIME2 NOT NULL DEFAULT SYSDATETIME()
 );
 GO

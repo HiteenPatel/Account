@@ -16,6 +16,7 @@ if not exist "%ROOT%%SRC%\AccountsWeb.dll" (
 echo ==== %date% %time% deploy %SRC% to LIVE>>"%LOG%"
 
 echo Stopping LIVE (port 7579)...
+echo paused>"%ROOT%live.paused"
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr /r /c:":7579 .*LISTENING"') do taskkill /F /PID %%P >nul 2>&1
 ping -n 3 127.0.0.1 >nul
 
@@ -24,5 +25,7 @@ robocopy "%ROOT%%SRC%" "%ROOT%publish-live" /MIR /R:5 /W:1 /NFL /NDL /NJH /NJS >
 if errorlevel 8 echo Copy FAILED - previous files may remain>>"%LOG%"
 
 echo Starting LIVE...
-start "Accounts LIVE - port 7579" cmd /k ""%ROOT%start.bat""
+del "%ROOT%live.paused" 2>nul
+rem If the "Accounts LIVE" boot task hosts live, its watchdog restarts it; otherwise open a window.
+schtasks /Query /TN "Accounts LIVE" >nul 2>&1 || start "Accounts LIVE - port 7579" cmd /k ""%ROOT%start.bat""
 echo done>>"%LOG%"

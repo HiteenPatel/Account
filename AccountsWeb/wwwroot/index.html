@@ -588,7 +588,7 @@ async function loadReport(){
   $('#report').innerHTML = '<div class="card">Loading…</div>';
   const [rep, list] = await Promise.all([fetch('/api/report/last4').then(r => r.json()), fetch('/api/banks').then(r => r.json())]);
   acctCode = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
-  reportData = rep;
+  reportData = rep.map(g => ({...g, rows: g.rows.filter(t => !isAch(t))}));   // ACH entries are hidden
   renderReport();
 }
 $('#exactOnly').onchange = renderReport;
@@ -612,6 +612,9 @@ function reportGroups(){
 //   grid Debit  (statement credit) -> Dr group / Cr statement bank
 //   grid Credit (statement debit)  -> Dr statement bank / Cr group  (same as shown in the Report grid)
 // A transfer seen from both sides (same date, amount and HDFC reference) is used only once.
+// ACH entries (ACH DR / ACH CR / "ACH C- ..." / "ACH D- ...") are left out of every generated file
+const isAch = t => /^\s*ACH\s*(DR|CR|D|C)\b/i.test(t.description || '');
+
 async function downloadJv(){
   const list = await (await fetch('/api/banks')).json();
   const code = Object.fromEntries(list.map(b => [b.accountNo, b.accountCode]));
@@ -631,7 +634,7 @@ async function downloadJv(){
   const txKey = t => [t.bookDate, amtOf(t), ((t.description || '').match(/\bC\d{10,}\b/) || [t.referenceNo])[0]].join('|');
   for (const g of groups) {
     seg = segOf(g);
-    const rows = g.rows.filter(t => amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)));
+    const rows = g.rows.filter(t => !isAch(t) && amtOf(t) && jvPick.has(rk(g, t)) && !seen.has(txKey(t)));
     rows.forEach(t => seen.add(txKey(t)));
     const isIn = t => !!(t.credit || 0);   // true: shown in the grid's Debit column -> Dr group bank
     if (byGroup) {
@@ -894,7 +897,9 @@ applyShowExtra();
 async function loadReport1(){
   msg('#r1Msg',''); $('#r1Stats').innerHTML = ''; $('#r1Body').innerHTML = '<div class="card">Loading…</div>';
   const r = await fetch('/api/report/repeated-refs');
-  const groups = await r.json().catch(() => null);
+  let groups = await r.json().catch(() => null);
+  // ACH entries are hidden; a reference left with one entry is no longer repeated
+  if (groups) groups = groups.map(g => ({...g, rows: g.rows.filter(t => !isAch(t))})).filter(g => g.rows.length > 1);
   if (!r.ok || !groups){ $('#r1Body').innerHTML = ''; return msg('#r1Msg', 'Could not load Entry.'); }
   if (!groups.length){ $('#r1Body').innerHTML = '<div class="card">No reference number appears more than once.</div>'; return; }
   r1Groups = groups;
@@ -962,9 +967,10 @@ async function rp1Lines(sel, segOf, mode = 'both'){   // mode: both / P / R
   const stamp = '04/12/2020 23:31';   // fixed value required in the last column
   const lines = [], refs = [], keys = [], segs = {}, unpaired = [];
   for (const g of sel) {
-    const debits = g.rows.filter(t => t.debit), used = new Set();
+    const gRows = g.rows.filter(t => !isAch(t));
+    const debits = gRows.filter(t => t.debit), used = new Set();
     let made = 0;
-    for (const c of g.rows.filter(t => t.credit)) {
+    for (const c of gRows.filter(t => t.credit)) {
       const d = debits.find(d => !used.has(d) && d.accountNo !== c.accountNo &&
                                  Math.abs(d.debit).toFixed(2) === Math.abs(c.credit).toFixed(2));
       if (!d) continue;

@@ -4,7 +4,7 @@ rem First start copies the live database into Accounts_UAT. Live (start.bat, por
 setlocal
 title Accounts UAT - port 7580
 color 0E
-set PORT=7579
+set PORT=7580
 set OUT=%~dp0publish-uat
 cd /d "%~dp0AccountsWeb"
 

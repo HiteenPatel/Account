@@ -22,3 +22,6 @@ AccountsWeb/appsettings.json
 # Local theme/layout demo pages
 AccountsWeb/wwwroot/*-demo.html
 AccountsWeb/wwwroot/batch-demos.html
+
+live.paused
+host-live.log
