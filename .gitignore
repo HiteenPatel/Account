@@ -1,4 +1,12 @@
 # build output
+publish-uat/
+uat-build/
+publish-live/
+publish-live-prev/
+live-build/
+deploy-live.log
+live-src/
+publish-live-next/
 bin/
 obj/
 # secrets (connection string with SQL password)
@@ -14,3 +22,6 @@ AccountsWeb/appsettings.json
 # Local theme/layout demo pages
 AccountsWeb/wwwroot/*-demo.html
 AccountsWeb/wwwroot/batch-demos.html
+
+live.paused
+host-live.log

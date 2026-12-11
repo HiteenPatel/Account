@@ -6,6 +6,20 @@ var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 string cs = builder.Configuration.GetConnectionString("Accounts")!;
 
+// UAT: same code, own port, own database (<live name>_UAT). Start it with start-uat.bat.
+bool isUat = app.Environment.IsEnvironment("UAT");
+string liveDb = new SqlConnectionStringBuilder(cs).InitialCatalog;
+string uatDb = liveDb + "_UAT";
+if (isUat)
+{
+    cs = new SqlConnectionStringBuilder(cs) { InitialCatalog = uatDb }.ConnectionString;
+    // First UAT start: make the UAT database as a copy of live
+    await using var m = new SqlConnection(new SqlConnectionStringBuilder(cs) { InitialCatalog = "master" }.ConnectionString);
+    await m.OpenAsync();
+    var exists = await new SqlCommand($"SELECT DB_ID(N'{uatDb.Replace("'", "''")}')", m).ExecuteScalarAsync();
+    if (exists is DBNull or null) await Uat.CopyLive(cs, liveDb, uatDb);
+}
+
 // Create the exported-references table if the database predates it
 await using (var c0 = new SqlConnection(cs))
 {
@@ -18,7 +32,7 @@ await using (var c0 = new SqlConnection(cs))
             Archive_ID BIGINT IDENTITY(1,1) PRIMARY KEY, Txn_ID BIGINT NULL, Bank_ID INT NOT NULL,
             Book_Date DATE NOT NULL, Description NVARCHAR(500) NULL, Ledger_Balance DECIMAL(18,2) NULL,
             Credit DECIMAL(18,2) NULL, Debit DECIMAL(18,2) NULL, Value_Date DATE NULL,
-            Reference_No VARCHAR(50) NULL, Transaction_Branch NVARCHAR(100) NULL, Source_File NVARCHAR(260) NULL,
+            Reference_No VARCHAR(50) NULL, Transaction_Branch NVARCHAR(100) NULL, Source_File NVARCHAR(MAX) NULL,
             Exported_At DATETIME2 NOT NULL DEFAULT SYSDATETIME());
         IF OBJECT_ID('dbo.Export_Batches') IS NULL
         CREATE TABLE dbo.Export_Batches (Batch_No INT IDENTITY(1,1) PRIMARY KEY,
@@ -28,9 +42,17 @@ await using (var c0 = new SqlConnection(cs))
         IF COL_LENGTH('dbo.Exported_Transactions','Batch_No') IS NULL
             ALTER TABLE dbo.Exported_Transactions ADD Batch_No INT NULL;
         IF COL_LENGTH('dbo.Exported_Refs','Segment') IS NULL
-            ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;", c0).ExecuteNonQueryAsync();
+            ALTER TABLE dbo.Exported_Refs ADD Segment VARCHAR(20) NULL;
+        -- Source_File holds every uploaded file name joined together, which can exceed 260 characters
+        IF COL_LENGTH('dbo.Bank_Transactions','Source_File') <> -1
+            ALTER TABLE dbo.Bank_Transactions ALTER COLUMN Source_File NVARCHAR(MAX) NULL;
+        IF COL_LENGTH('dbo.Exported_Transactions','Source_File') <> -1
+            ALTER TABLE dbo.Exported_Transactions ALTER COLUMN Source_File NVARCHAR(MAX) NULL;", c0).ExecuteNonQueryAsync();
     // Internal transfers already in the database get their reference (with same-day counter)
     await Db.FixTransferRefs(c0);
+    await Db.FixIftRefs(c0);
+    // Entries now skipped on import are removed if they were imported earlier
+    await new SqlCommand("DELETE FROM dbo.Bank_Transactions WHERE Description LIKE '%Outward Chq RTN Charges%'", c0).ExecuteNonQueryAsync();
     // Batches made before the exchange was saved default to BSE_CASH
     await new SqlCommand("UPDATE dbo.Exported_Refs SET Segment='BSE_CASH' WHERE Segment IS NULL", c0).ExecuteNonQueryAsync();
 
@@ -67,6 +89,44 @@ await using (var c0 = new SqlConnection(cs))
         UPDATE dbo.Export_Batches SET File_Name = REPLACE(File_Name, ' (earlier export)', '')
             WHERE File_Name LIKE '% (earlier export)';", c0).ExecuteNonQueryAsync();
 }
+
+// Which site is this: LIVE or UAT (the page shows a banner for UAT)
+// Build stamp: when this version was built (shows which version LIVE and UAT are running)
+string build = File.GetLastWriteTime(System.Reflection.Assembly.GetEntryAssembly()!.Location).ToString("dd-MM-yyyy HH:mm");
+app.MapGet("/api/env", () => Results.Ok(new { env = isUat ? "UAT" : "LIVE", db = isUat ? uatDb : liveDb, build }));
+
+// UAT only: choose which saved changes go to LIVE (see Deploy.cs)
+string repoRoot = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, ".."));
+app.MapGet("/api/uat/changes", () => isUat ? Results.Ok(Deploy.List(repoRoot)) : Results.NotFound());
+app.MapPost("/api/uat/deploy-changes", async (DeployRequest req) =>
+{
+    if (!isUat) return Results.NotFound();
+    var (error, log) = await Task.Run(() => Deploy.Ship(repoRoot, req.Shas ?? new()));
+    return error == null ? Results.Ok(new { started = true, log }) : Results.BadRequest(new { error, log });
+});
+
+// UAT only: is LIVE up, and which version is it running?
+app.MapGet("/api/uat/live-status", async () =>
+{
+    if (!isUat) return Results.NotFound();
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var res = await http.GetAsync("http://127.0.0.1:7579/api/env");
+        // An older live version has no /api/env: it is running, just without a build stamp
+        if (!res.IsSuccessStatusCode) return Results.Ok(new { env = "LIVE", build = (string?)null });
+        return Results.Content(await res.Content.ReadAsStringAsync(), "application/json");
+    }
+    catch { return Results.Ok(new { env = "DOWN" }); }
+});
+
+// UAT only: throw away UAT data and copy the live database over it again
+app.MapPost("/api/uat/refresh", async () =>
+{
+    if (!isUat) return Results.NotFound();
+    await Uat.CopyLive(cs, liveDb, uatDb);
+    return Results.Ok(new { ok = true });
+});
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -281,6 +341,40 @@ app.MapPost("/api/exported", async (ExportRequest req) =>
     }
 });
 
+// ---------- Any-format upload: what the smart reader sees in each file (no writes) ----------
+app.MapPost("/api/smart/detect", async (HttpRequest http) =>
+{
+    var form = await http.ReadFormAsync();
+    var overrides = ReadOverrides(form["smart"].FirstOrDefault());
+    var list = new List<object>();
+    for (int fi = 0; fi < form.Files.Count; fi++)
+    {
+        var f = form.Files[fi];
+        var bytes = await ReadAll(f);
+        var ov = fi < overrides.Count ? overrides[fi] : null;
+        int known = 0;
+        if (ov == null)
+            try { known = StatementParser.Parse(f.FileName, new MemoryStream(bytes)).Sum(a => a.Rows.Count); } catch { }
+        try { list.Add(new { known, detected = SmartParser.Detect(f.FileName, bytes, ov) }); }
+        catch (Exception ex) { list.Add(new { known, error = $"{f.FileName}: {ex.Message}" }); }
+    }
+    return Results.Ok(list);
+});
+
+static async Task<byte[]> ReadAll(IFormFile f)
+{
+    using var ms = new MemoryStream();
+    await f.CopyToAsync(ms);
+    return ms.ToArray();
+}
+
+static List<SmartParser.Override?> ReadOverrides(string? json)
+{
+    if (string.IsNullOrWhiteSpace(json)) return new();
+    return System.Text.Json.JsonSerializer.Deserialize<List<SmartParser.Override?>>(json,
+        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
+}
+
 // ---------- Preview (no writes) ----------
 // Accepts one or more files (any supported format). Rows that appear in more than one file
 // (same account + date + reference + amounts + balance) are kept only once.
@@ -294,16 +388,27 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
     var seen = new HashSet<string>();
     var needAccount = new List<string>();
     int repeated = 0;
+    var emptyFiles = new List<string>();
 
     // Parse files that carry an account number first, so a file without one can borrow it
     var parsedFiles = new List<(string name, List<HdfcParser.Account> accts)>();
-    foreach (var f in form.Files)
+    // Optional per-file column mapping from the any-format page: JSON array in file order (null = automatic)
+    var overrides = ReadOverrides(form["smart"].FirstOrDefault());
+    for (int fi = 0; fi < form.Files.Count; fi++)
     {
-        var accts = StatementParser.Parse(f.FileName, f.OpenReadStream());
-        if (accts.Count == 0)
-            return Results.BadRequest(new { error = $"No transactions found in {f.FileName}." });
+        var f = form.Files[fi];
+        var bytes = await ReadAll(f);
+        var ov = fi < overrides.Count ? overrides[fi] : null;
+        // Known formats use their exact reader; anything else (or a mapping set on the page) uses the smart reader
+        var accts = ov != null ? SmartParser.Parse(f.FileName, bytes, ov)
+                               : StatementParser.Parse(f.FileName, new MemoryStream(bytes));
+        if (accts.Count == 0 && ov == null) accts = SmartParser.Parse(f.FileName, bytes);
+        // A statement with no entries (e.g. a quiet day) is skipped, not an error for the whole upload
+        if (accts.Count == 0) { emptyFiles.Add(f.FileName); continue; }
         parsedFiles.Add((f.FileName, accts));
     }
+    if (parsedFiles.Count == 0)
+        return Results.BadRequest(new { error = $"No transactions found in {string.Join(", ", emptyFiles)}." });
     var knownAccts = parsedFiles.SelectMany(p => p.accts).Select(a => a.AccountNo).Where(a => a != "").Distinct().ToList();
 
     foreach (var (name, accts) in parsedFiles.OrderBy(p => p.accts.Any(a => a.AccountNo == "")))
@@ -327,7 +432,7 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                 // Skip cheque deposits and quarterly tax/interest entries
                 var desc = t.Description ?? "";
                 if (new[] { "CHQ DEP", "QUARTERLY TAX RECOVERED", "QUARTERLY INTEREST CREDIT", "CMS-ARMRCOSBSE", "CGST-Cheque Book",
-                            "ARHAM SHARE PRIVATE LIMITED-CBX Internet" }
+                            "ARHAM SHARE PRIVATE LIMITED-CBX Internet", "Outward Chq RTN Charges" }
                         .Any(x => desc.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
                 // Entries whose description starts with these
                 if (new[] { "FT-", "A2AINT01 -", "NEFT RETURN" }
@@ -337,6 +442,33 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                 if (seen.Add(key)) target.Rows.Add(t); else repeated++;
             }
         }
+
+    // A bounced RTGS ("RTGS-RETURN-/RETURN/<ref>...-<ref>") nets to zero with its original "RTGS Dr-...-<ref>-..." debit:
+    // drop the return credit and the matching debit (same reference, same amount) so neither reaches the ledger.
+    foreach (var acc in merged)
+    {
+        var returns = acc.Rows.Where(r => (r.Description ?? "").TrimStart()
+                              .StartsWith("RTGS-RETURN", StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var ret in returns)
+        {
+            var retRef = (ret.Description ?? "").Split('-', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                                                .LastOrDefault() ?? "";
+            if (retRef.Length < 8) continue;   // no usable reference: leave both rows for the user to see
+            var orig = acc.Rows.FirstOrDefault(r => r != ret && (r.Debit ?? 0) != 0
+                && Math.Abs(r.Debit ?? 0) == Math.Abs(ret.Credit ?? 0)
+                && (string.Equals(r.ReferenceNo?.Trim(), retRef, StringComparison.OrdinalIgnoreCase)
+                    || (r.Description ?? "").Contains(retRef, StringComparison.OrdinalIgnoreCase)));
+            if (orig == null) continue;
+            // Bank-to-bank (contra): if this reference also appears in another of our accounts, keep both rows
+            bool contra = merged.Any(o => o != acc && o.Rows.Any(r =>
+                string.Equals(r.ReferenceNo?.Trim(), retRef, StringComparison.OrdinalIgnoreCase)
+                || (r.Description ?? "").Contains(retRef, StringComparison.OrdinalIgnoreCase)));
+            if (contra) continue;
+            acc.Rows.Remove(orig);
+            acc.Rows.Remove(ret);
+            app.Logger.LogInformation("Dropped returned RTGS {Ref} ({Amount}) on {Account}", retRef, ret.Credit, acc.AccountNo);
+        }
+    }
 
     if (needAccount.Count > 0)
         return Results.BadRequest(new { error = $"{string.Join(", ", needAccount)} has no account number. Select the account and upload again.", needAccount = true });
@@ -362,7 +494,7 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
         result.Add(new { accountNo = acc.AccountNo, bankId, bankName, bankHint = acc.BankHint, rows });
     }
     return Results.Ok(new { fileName = string.Join(", ", form.Files.Select(f => f.FileName)),
-                            fileCount = form.Files.Count, repeated, accounts = result });
+                            fileCount = form.Files.Count, repeated, emptyFiles, accounts = result });
 }).DisableAntiforgery();
 
 // ---------- Import (writes, in one transaction) ----------
@@ -408,6 +540,7 @@ app.MapPost("/api/import", async (ImportRequest req) =>
                 inserted++;
             }
         }
+        await Db.FixIftRefs(c, tx);         // INB/IFT pairs matched by date + amount
         await Db.FixTransferRefs(c, tx);   // same-day transfer counters need both sides imported
         await tx.CommitAsync();
         return Results.Ok(new { inserted, skipped, exported, deleted, added });
@@ -479,10 +612,42 @@ app.Run();
 // ---------- Types ----------
 record BankInput(string? BankName, string? AccountNo, string? AccountCode = null, string? AccountName = null);
 record ExportRequest(string? FileName, List<string> Refs, Dictionary<string, string>? Segments = null);
+record DeployRequest(List<string>? Shas);
 record ImportRequest(string? FileName, string? BankName, bool AddMissingAccounts, List<AccountRows> Accounts);
 record AccountRows(string AccountNo, List<Txn> Rows, string? BankName = null);
 record Txn(string BookDate, string? Description, decimal? LedgerBalance, decimal? Credit, decimal? Debit,
            string? ValueDate, string? ReferenceNo, string? Branch);
+
+static class Uat
+{
+    // Copies the live database into the UAT database (backup + restore on the SQL server).
+    // Live is only read (COPY_ONLY backup); the UAT database is replaced.
+    public static async Task CopyLive(string uatCs, string liveDb, string uatDb)
+    {
+        string L = liveDb.Replace("]", "]]"), U = uatDb.Replace("]", "]]");
+        string Ls = liveDb.Replace("'", "''"), Us = uatDb.Replace("'", "''");
+        SqlConnection.ClearAllPools();
+        await using var m = new SqlConnection(new SqlConnectionStringBuilder(uatCs) { InitialCatalog = "master" }.ConnectionString);
+        await m.OpenAsync();
+        var sql = $@"
+            DECLARE @bk NVARCHAR(500) = CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS NVARCHAR(400));
+            IF RIGHT(@bk,1) <> '\' SET @bk += '\';
+            SET @bk += N'{Ls}_to_UAT.bak';
+            DECLARE @data NVARCHAR(400) = CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(400));
+            DECLARE @log  NVARCHAR(400) = CAST(SERVERPROPERTY('InstanceDefaultLogPath')  AS NVARCHAR(400));
+            BACKUP DATABASE [{L}] TO DISK = @bk WITH COPY_ONLY, INIT;
+            IF DB_ID(N'{Us}') IS NOT NULL ALTER DATABASE [{U}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+            DECLARE @sql NVARCHAR(MAX) = N'RESTORE DATABASE [{U}] FROM DISK = @bk WITH REPLACE';
+            SELECT @sql += N', MOVE N''' + REPLACE(name,'''','''''') + N''' TO N'''
+                + CASE type WHEN 1 THEN @log ELSE @data END + N'{Us}_' + REPLACE(name,'''','''''')
+                + CASE type WHEN 1 THEN N'.ldf' ELSE N'.mdf' END + N''''
+                FROM sys.master_files WHERE database_id = DB_ID(N'{Ls}');
+            EXEC sp_executesql @sql, N'@bk NVARCHAR(500)', @bk;
+            ALTER DATABASE [{U}] SET MULTI_USER;";
+        await new SqlCommand(sql, m) { CommandTimeout = 900 }.ExecuteNonQueryAsync();
+        SqlConnection.ClearAllPools();
+    }
+}
 
 static class Db
 {
@@ -592,6 +757,70 @@ static class Db
         }
     }
 
+    // "INB/IFT/..." entries carry no reference number. A credit and a debit with the same book date and
+    // amount, in two different accounts, are the two sides of one transfer: both get the reference
+    // "IFT" + yy + ddMM + 2-digit counter for that day (e.g. IFT26071201), so Report 1 pairs them and the
+    // file's 6-character Reference No (last 6) is ddMMnn. Pairs are numbered by amount (high to low), then
+    // entry order. A number already exported is reused only by a pair of the same amount (the same transfer,
+    // which is then removed again like any exported entry); a different pair skips to the next free number.
+    public static async Task FixIftRefs(SqlConnection c, SqlTransaction? tx = null)
+    {
+        var rows = new List<(long id, DateTime date, string acct, decimal cr, decimal dr)>();
+        await using (var r = await new SqlCommand(@"
+            SELECT t.Txn_ID, t.Book_Date, m.Account_No, ISNULL(t.Credit,0), ISNULL(t.Debit,0)
+            FROM dbo.Bank_Transactions t JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+            WHERE LTRIM(t.Description) LIKE 'INB/IFT/%'
+              AND (t.Reference_No IS NULL OR LTRIM(RTRIM(t.Reference_No)) = '' OR t.Reference_No LIKE '%IFT%')
+            ORDER BY t.Txn_ID", c, tx).ExecuteReaderAsync())
+            while (await r.ReadAsync())
+                rows.Add((r.GetInt64(0), r.GetDateTime(1), r.GetString(2), r.GetDecimal(3), r.GetDecimal(4)));
+
+        // IFT references exported earlier, with their amount
+        var exported = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        await using (var r = await new SqlCommand(@"
+            SELECT Reference_No, MAX(ABS(ISNULL(Credit, Debit))) FROM dbo.Exported_Transactions
+            WHERE Reference_No LIKE 'IFT%' GROUP BY Reference_No", c, tx).ExecuteReaderAsync())
+            while (await r.ReadAsync()) if (!r.IsDBNull(1)) exported[r.GetString(0)] = r.GetDecimal(1);
+
+        var refOf = new Dictionary<long, string?>();
+        foreach (var x in rows) refOf[x.id] = null;
+        foreach (var day in rows.GroupBy(x => x.date))
+        {
+            var pairs = new List<(decimal amt, long crId, long drId)>();
+            foreach (var amtGrp in day.GroupBy(x => Math.Abs(x.cr != 0 ? x.cr : x.dr)).Where(g => g.Key != 0))
+            {
+                var debits = amtGrp.Where(x => x.cr == 0 && x.dr != 0).ToList();
+                foreach (var cr in amtGrp.Where(x => x.cr != 0))
+                {
+                    var dr = debits.FirstOrDefault(d => d.acct != cr.acct);
+                    if (dr.id == 0) continue;
+                    debits.Remove(dr);
+                    pairs.Add((amtGrp.Key, cr.id, dr.id));
+                }
+            }
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var prefix = "IFT" + day.Key.ToString("yy") + day.Key.ToString("ddMM");
+            foreach (var p in pairs.OrderByDescending(p => p.amt).ThenBy(p => Math.Min(p.crId, p.drId)))
+            {
+                string refNo; int n = 0;
+                do refNo = prefix + (++n).ToString("00");
+                while (used.Contains(refNo) || (exported.TryGetValue(refNo, out var ea) && ea != p.amt));
+                used.Add(refNo);
+                refOf[p.crId] = refNo; refOf[p.drId] = refNo;
+            }
+        }
+        foreach (var (id, refNo) in refOf)
+        {
+            var u = new SqlCommand("UPDATE dbo.Bank_Transactions SET Reference_No=@r WHERE Txn_ID=@id", c, tx);
+            u.Parameters.AddWithValue("@r", (object?)refNo ?? DBNull.Value);
+            u.Parameters.AddWithValue("@id", id);
+            await u.ExecuteNonQueryAsync();
+        }
+        await new SqlCommand(@"DELETE t FROM dbo.Bank_Transactions t
+            WHERE t.Reference_No LIKE 'IFT%' AND EXISTS (SELECT 1 FROM dbo.Exported_Refs e WHERE e.Reference_No = t.Reference_No)",
+            c, tx).ExecuteNonQueryAsync();
+    }
+
     public static async Task<bool> IsExported(SqlConnection c, string? reference, SqlTransaction? tx = null)
     {
         if (string.IsNullOrWhiteSpace(reference)) return false;
@@ -670,6 +899,7 @@ static class StatementParser
         var text = new StreamReader(s).ReadToEnd();
         if (text.Contains("Statement of Account for")) return HdfcParser.Parse(text);
         if (text.Contains("Transaction Date,Transaction Description,Transaction Amount")) return ParseHdfcDetail(text);
+        if (text.Contains("Transaction Date,Description,Amount,C.D.Falg")) return ParseHdfcFlag(text);
         if (text.Contains("S.NO,Transaction Date")) return ParseAxis(text);
         if (text.Contains("Tran Date,Tran Particular") || text.Contains("\"Tran Date\",\"Tran Particular\"")) return ParseIciciCsv(text);
         if (text.Contains("Transaction ID\tValue Date")) return ParseIciciTab(text);
@@ -699,6 +929,25 @@ static class StatementParser
             var desc = string.Join(",", f.Skip(1).Take(n - 7));
             var (dr, cr) = Side(Num(f[n - 6]), f[n - 5]);
             acc.Rows.Add(Make(f[0], f[n - 3], desc, f[n - 4], dr, cr, Num(f[n - 1])) with { Branch = Clean(f[n - 2]) });
+        }
+        return acc.Rows.Count > 0 ? new() { acc } : new();
+    }
+
+    // HDFC "Statement of Account" (newer export, no balance column):
+    // Transaction Date,Description,Amount,C.D.Falg,Reference No,Value Date,Branch Name
+    static List<HdfcParser.Account> ParseHdfcFlag(string text)
+    {
+        var acc = new HdfcParser.Account(AcctFrom(text, @"Account No\s*:\s*(\d+)"), new(), "HDFC");
+        foreach (var line in Lines(text))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(line, @"^\d{2}/\d{2}/\d{4}")) continue;
+            var f = HdfcParser.SplitCsv(line);
+            if (f.Count > 7 && f[^1].Trim() == "") f.RemoveAt(f.Count - 1);   // rows end with a stray comma
+            if (f.Count < 7) continue;
+            int n = f.Count;   // description may contain commas: take fixed columns from both ends
+            var desc = string.Join(",", f.Skip(1).Take(n - 6));
+            var (dr, cr) = Side(Num(f[n - 5]), f[n - 4]);
+            acc.Rows.Add(Make(f[0], f[n - 2], desc, f[n - 3], dr, cr, null) with { Branch = Clean(f[n - 1]) });
         }
         return acc.Rows.Count > 0 ? new() { acc } : new();
     }

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts · Any-format upload (demo)</title>
+<style>
+  :root{--ink:#0f172a;--ink-2:#475569;--muted:#94a3b8;--paper:#fafcfb;--card:#fff;--line:#e2e8f0;
+    --gold:#059669;--soft:#ecfdf5;--red:#dc2626;--amber:#b45309;--sans:"Inter","Segoe UI",system-ui,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.45 var(--sans)}
+  header{background:linear-gradient(120deg,#064e3b,#047857 60%,#10b981);color:#fff;padding:14px 32px;display:flex;align-items:center;gap:24px}
+  header h1{font:700 20px var(--sans);margin:0} header h1 span{color:#a7f3d0}
+  header a{color:#d1fae5;margin-left:auto;font-size:13px}
+  #uatBar{display:none;background:#f59e0b;color:#1f2937;font:600 12px var(--sans);padding:4px 14px}
+  main{padding:24px 32px 60px;max-width:1500px}
+  h2{margin:0 0 4px;font:800 24px var(--sans);color:#065f46}
+  .sub{color:var(--ink-2);margin:0 0 18px}
+  .drop{border:2px dashed #a7f3d0;border-radius:14px;background:var(--soft);padding:28px;text-align:center;cursor:pointer;transition:.15s}
+  .drop.over{background:#d1fae5;border-color:var(--gold)}
+  .drop b{color:#065f46}
+  .btn{border:0;border-radius:8px;padding:8px 16px;font:600 13px var(--sans);cursor:pointer;background:var(--gold);color:#fff}
+  .btn.ghost{background:#fff;color:var(--ink-2);border:1px solid var(--line)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .bar{display:flex;gap:10px;align-items:center;margin:16px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:14px 0;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  .card .hd{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .card .hd b{font-size:15px}
+  .pill{font:600 11px var(--sans);padding:2px 9px;border-radius:999px;background:#e2e8f0;color:#334155}
+  .pill.ok{background:#dcfce7;color:#15803d} .pill.auto{background:#e0f2fe;color:#0369a1} .pill.bad{background:#fee2e2;color:var(--red)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 14px;padding:12px 16px}
+  .grid label{font:600 11px var(--sans);color:var(--ink-2);text-transform:uppercase;letter-spacing:.4px;display:flex;flex-direction:column;gap:3px}
+  select,input{font:13px var(--sans);padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);text-transform:none;letter-spacing:0}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:5px 10px;border-top:1px solid var(--line);text-align:left;white-space:nowrap;max-width:420px;overflow:hidden;text-overflow:ellipsis}
+  th{background:#f8fafc;color:var(--ink-2);font-weight:600}
+  td.n{text-align:right;font-family:Consolas,monospace} .dr{color:var(--red)} .cr{color:#15803d}
+  .sec{padding:4px 16px 12px} .sec h4{margin:8px 0 4px;font:600 12px var(--sans);color:var(--ink-2)}
+  .raw td{color:var(--muted);font-family:Consolas,monospace;font-size:11.5px}
+  .msg{padding:10px 14px;border-radius:8px;margin:12px 0;display:none}
+  .msg.err{display:block;background:#fef2f2;color:var(--red)} .msg.ok{display:block;background:#dcfce7;color:#15803d}
+  .msg.warn{display:block;background:#fef3c7;color:#92400e}
+  .x{margin-left:auto;background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px}
+</style>
+</head>
+<body>
+<div id="uatBar">UAT / TEST SITE &mdash; changes here do not touch live data</div>
+<header><h1>Accounts <span>·</span> Any-format upload</h1><a href="/">&larr; Back to Ledger</a></header>
+<main>
+  <h2>Upload statements in any format</h2>
+  <p class="sub">Drop bank statements of any layout (CSV, TXT, TSV, PSV, XLS, XLSX…). Known formats use their exact reader.
+     For anything else the columns are detected automatically. If something is wrong, pick the right column below; no code change needed.</p>
+
+  <div class="drop" id="drop"><b>Drop files here</b> or click to choose &mdash; any number, any format
+    <input type="file" id="pick" multiple hidden></div>
+  <div class="msg" id="msg"></div>
+  <div id="files"></div>
+  <div class="bar" id="actions" style="display:none">
+    <button class="btn ghost" onclick="clearAll()">Clear</button>
+    <button class="btn" id="pvBtn" onclick="preview()">Preview import</button>
+  </div>
+  <div id="pv"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => (s ?? '').toString().replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = v => v == null ? '' : Math.abs(v).toLocaleString('en-IN',{minimumFractionDigits:2});
+const ROLES = [['date','Date *'],['valueDate','Value date'],['desc','Description'],['ref','Reference'],
+               ['debit','Debit'],['credit','Credit'],['amount','Amount'],['drCr','Dr/Cr flag'],['balance','Balance']];
+let files = [];   // { file, det, known, ov (override or null), error }
+
+fetch('/api/env').then(r=>r.json()).then(e=>{ if(e.env==='UAT'){ $('#uatBar').style.display='block'; document.title='[UAT] '+document.title; } }).catch(()=>{});
+
+const drop = $('#drop');
+drop.onclick = () => $('#pick').click();
+$('#pick').onchange = e => { add([...e.target.files]); e.target.value=''; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); add([...e.dataTransfer.files]); };
+
+function msg(text, kind){ const m=$('#msg'); m.className='msg'+(text?' '+kind:''); m.innerHTML=text||''; }
+
+async function add(list){
+  if (!list.length) return;
+  msg(''); $('#pv').innerHTML='';
+  const items = list.map(f => ({ file:f, ov:null }));
+  await detect(items);
+  files.push(...items); render();
+}
+
+// Ask the server what it sees in these files (with the mapping chosen on the page, if any)
+async function detect(items){
+  const fd = new FormData();
+  items.forEach(i => fd.append('files', i.file));
+  fd.append('smart', JSON.stringify(items.map(i => i.ov)));
+  const r = await fetch('/api/smart/detect',{method:'POST',body:fd});
+  if (!r.ok){ msg('Could not read files: '+esc(await r.text()),'err'); return; }
+  (await r.json()).forEach((d,k) => { items[k].det = d.detected; items[k].error = d.error;
+    if (items[k].ov == null) items[k].known = d.known; });
+}
+
+function render(){
+  $('#actions').style.display = files.length ? 'flex' : 'none';
+  $('#files').innerHTML = files.map((it,ix) => {
+    const d = it.det;
+    if (!d) return `<div class="card"><div class="hd"><b>${esc(it.file.name)}</b><span class="pill bad">${esc(it.error||'Unreadable')}</span>
+      <button class="x" onclick="removeFile(${ix})">✕</button></div></div>`;
+    const useKnown = it.known > 0 && !it.ov;
+    const opts = sel => `<option value="-1">—</option>` + d.headers.map((h,i)=>`<option value="${i}" ${i===sel?'selected':''}>${esc(h||'(column '+(i+1)+')')}</option>`).join('');
+    const badge = useKnown ? `<span class="pill ok">Known format · ${it.known} rows</span>`
+               : d.rowCount ? `<span class="pill auto">Auto-detected · ${esc(d.format)} · ${d.rowCount} rows</span>`
+               : `<span class="pill bad">No transactions found &mdash; set the header row and columns</span>`;
+    const sample = d.sample.length ? `<div class="sec"><h4>How the rows will be read (first ${d.sample.length})</h4><table>
+        <tr><th>Date</th><th>Value date</th><th>Description</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Balance</th></tr>
+        ${d.sample.map(t=>`<tr><td>${esc(t.bookDate)}</td><td>${esc(t.valueDate)}</td><td title="${esc(t.description)}">${esc(t.description)}</td>
+          <td>${esc(t.referenceNo)}</td><td class="n dr">${money(t.debit)}</td><td class="n cr">${money(t.credit)}</td><td class="n">${money(t.ledgerBalance)}</td></tr>`).join('')}
+      </table></div>` : '';
+    const raw = d.raw.length ? `<div class="sec"><h4>File as read (from the header row)</h4><table class="raw">
+        ${d.raw.map(r=>`<tr>${r.map(c=>`<td title="${esc(c)}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>` : '';
+    return `<div class="card">
+      <div class="hd"><b>${esc(d.fileName)}</b>${badge}
+        ${useKnown ? `<button class="btn ghost" style="padding:3px 10px" onclick="forceSmart(${ix})">Map columns myself</button>`
+                   : it.ov && it.known ? `<button class="btn ghost" style="padding:3px 10px" onclick="useKnownReader(${ix})">Use known reader</button>` : ''}
+        <button class="x" onclick="removeFile(${ix})" title="Remove">✕</button></div>
+      <div class="grid">
+        <label>Account no<input value="${esc(d.account)}" ${useKnown?'readonly title="Read by the known reader"':''} onchange="setMeta(${ix},'account',this.value)" placeholder="required"></label>
+        <label>Bank<input value="${esc(d.bank)}" ${useKnown?'readonly':''} onchange="setMeta(${ix},'bank',this.value)"></label>
+        ${useKnown ? '' : `<label>Header row<input type="number" min="1" value="${d.headerRow+1}" onchange="setHeader(${ix},this.value)"></label>
+        ${ROLES.map(([k,l])=>`<label>${l}<select onchange="setCol(${ix},'${k}',this.value)">${opts(d.map[k])}</select></label>`).join('')}`}
+      </div>${useKnown ? '' : sample + raw}</div>`;
+  }).join('');
+}
+
+function ovOf(it){ return it.ov ?? (it.ov = { map: { ...it.det.map }, account: it.det.account, bank: it.det.bank }); }
+async function refresh(ix){ await detect([files[ix]]); render(); }
+function removeFile(ix){ files.splice(ix,1); $('#pv').innerHTML=''; render(); }
+function clearAll(){ files=[]; $('#pv').innerHTML=''; msg(''); render(); }
+function forceSmart(ix){ ovOf(files[ix]); refresh(ix); }
+function useKnownReader(ix){ files[ix].ov = null; refresh(ix); }
+function setCol(ix,k,v){ ovOf(files[ix]).map[k] = +v; refresh(ix); }
+// A new header row: the server re-detects the columns of that row
+function setHeader(ix,v){
+  const it = files[ix], row = Math.max(0,(+v||1)-1);
+  it.ov = { map: { headerRow: row, date:-1, valueDate:-1, desc:-1, ref:-1, debit:-1, credit:-1, amount:-1, drCr:-1, balance:-1 },
+            account: it.det.account, bank: it.det.bank };
+  refresh(ix);
+}
+function setMeta(ix,k,v){ ovOf(files[ix])[k] = v; files[ix].det[k] = v; }
+
+let current = null;
+function showPv(html){ $('#pv').innerHTML = html; $('#pv').scrollIntoView({behavior:'smooth', block:'start'}); }
+async function preview(){
+  msg('');
+  const missing = files.filter(it => it.det && !(it.known > 0 && !it.ov) && !it.det.account);
+  if (missing.length){ showPv(`<div class="msg err">Enter the account number for: ${missing.map(m=>esc(m.det.fileName)).join(', ')}</div>`); return; }
+  const fd = new FormData();
+  files.forEach(it => fd.append('files', it.file));
+  fd.append('smart', JSON.stringify(files.map(it => it.ov)));
+  $('#pvBtn').disabled = true; $('#pvBtn').textContent = 'Reading files…';
+  showPv('<div class="msg warn">Building preview…</div>');
+  let r, d;
+  try { r = await fetch('/api/preview',{method:'POST',body:fd}); d = await r.json().catch(()=>({})); }
+  catch (e) { d = { error: 'Server not reachable: ' + e.message }; r = { ok:false }; }
+  $('#pvBtn').disabled = false; $('#pvBtn').textContent = 'Preview import';
+  if (!r.ok){ showPv(`<div class="msg err">${esc(d.error || d.detail || 'Preview failed.')}</div>`); return; }
+  current = d;
+  let news = 0;
+  const cards = d.accounts.map(a => {
+    const n = a.rows.filter(t=>!t.duplicate).length; news += n;
+    let cr=0, dr=0; a.rows.forEach(t => { if(!t.duplicate){ cr += t.credit||0; dr += Math.abs(t.debit||0); } });
+    return `<div class="card"><div class="hd"><b>${esc(a.accountNo)}</b><span class="pill">${esc(a.bankName||a.bankHint)}</span>
+        ${a.bankId ? '' : '<span class="pill auto">new account &mdash; will be added to Bank Master</span>'}
+        <span class="pill ok">${n} new</span>${a.rows.length-n ? `<span class="pill">${a.rows.length-n} already imported</span>` : ''}
+        <span style="margin-left:auto;font-size:12.5px"><span class="cr">Cr ${money(cr)}</span> &nbsp; <span class="dr">Dr ${money(dr)}</span></span></div>
+      <div class="sec" style="max-height:420px;overflow:auto"><table>
+        <tr><th>Date</th><th>Value date</th><th>Description</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Balance</th><th>Status</th></tr>
+        ${a.rows.map(t=>`<tr><td>${esc(t.bookDate)}</td><td>${esc(t.valueDate)}</td><td title="${esc(t.description)}">${esc(t.description)}</td>
+          <td>${esc(t.referenceNo)}</td><td class="n dr">${money(t.debit)}</td><td class="n cr">${money(t.credit)}</td><td class="n">${money(t.ledgerBalance)}</td>
+          <td>${t.duplicate ? '<span class="pill">Exists</span>' : '<span class="pill ok">New</span>'}</td></tr>`).join('')}
+      </table></div></div>`; }).join('');
+  showPv(`<div class="card"><div class="hd"><b>Import preview</b>
+      <span class="pill">${d.accounts.length} account(s)</span><span class="pill ok">${news} new row(s)</span>
+      ${d.repeated?`<span class="pill">${d.repeated} repeated across files</span>`:''}
+      ${d.emptyFiles?.length?`<span class="pill bad">No transactions: ${esc(d.emptyFiles.join(', '))}</span>`:''}
+      <button class="btn" id="impBtn" style="margin-left:auto" ${news?'':'disabled'} onclick="doImport()">Import ${news} rows</button></div>
+      <div class="sec" style="color:var(--ink-2);font-size:12.5px">Rows the ledger always skips (cheque deposits, FT-, A2AINT01, NEFT RETURN…) are already left out.</div></div>
+    ${cards || '<div class="msg warn">Nothing to import: every row was skipped by the ledger rules.</div>'}`);
+}
+
+async function doImport(){
+  if (!confirm('This will DELETE all existing transactions and import only these files. Continue?')) return;
+  const body = { fileName: current.fileName, bankName: 'HDFC', addMissingAccounts: true,
+    accounts: current.accounts.map(a => ({ accountNo: a.accountNo, bankName: a.bankHint, rows: a.rows.filter(t=>!t.duplicate) })).filter(a=>a.rows.length) };
+  $('#impBtn').disabled = true; $('#impBtn').textContent = 'Importing…';
+  const r = await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if (r.ok){ showPv(`<div class="msg ok">Imported ${d.inserted} transaction(s). Previous data cleared (${d.deleted}). ${d.skipped} skipped, ${d.exported} already exported.${d.added?` ${d.added} new account(s) added to Bank Master.`:''}</div>`); }
+  else { $('#pv').insertAdjacentHTML('afterbegin', `<div class="msg err">${esc(d.detail||d.error||'Import failed.')}</div>`); $('#impBtn').disabled=false; $('#impBtn').textContent='Retry import'; }
+}
+</script>
+</body>
+</html>
