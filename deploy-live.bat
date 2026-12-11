@@ -26,6 +26,12 @@ if errorlevel 8 echo Copy FAILED - previous files may remain>>"%LOG%"
 
 echo Starting LIVE...
 del "%ROOT%live.paused" 2>nul
-rem If the "Accounts LIVE" boot task hosts live, its watchdog restarts it; otherwise open a window.
-schtasks /Query /TN "Accounts LIVE" >nul 2>&1 || start "Accounts LIVE - port 7579" cmd /k ""%ROOT%start.bat""
+rem If the "Accounts LIVE" boot task hosts live, its watchdog restarts it (the task is started if it has stopped);
+rem otherwise open a window.
+schtasks /Query /TN "Accounts LIVE" >nul 2>&1
+if errorlevel 1 (
+    start "Accounts LIVE - port 7579" cmd /k ""%ROOT%start.bat""
+) else (
+    schtasks /Query /TN "Accounts LIVE" /FO LIST | findstr /c:"Running" >nul || schtasks /Run /TN "Accounts LIVE" >nul
+)
 echo done>>"%LOG%"
