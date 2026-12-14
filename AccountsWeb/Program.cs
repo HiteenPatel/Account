@@ -52,7 +52,8 @@ await using (var c0 = new SqlConnection(cs))
     await Db.FixTransferRefs(c0);
     await Db.FixIftRefs(c0);
     // Entries now skipped on import are removed if they were imported earlier
-    await new SqlCommand("DELETE FROM dbo.Bank_Transactions WHERE Description LIKE '%Outward Chq RTN Charges%'", c0).ExecuteNonQueryAsync();
+    await new SqlCommand(@"DELETE FROM dbo.Bank_Transactions WHERE Description LIKE '%Outward Chq RTN Charges%'
+        OR LTRIM(Description) LIKE 'TAX RECOVERED%' OR LTRIM(Description) LIKE 'INTEREST CREDIT%'", c0).ExecuteNonQueryAsync();
     // Batches made before the exchange was saved default to BSE_CASH
     await new SqlCommand("UPDATE dbo.Exported_Refs SET Segment='BSE_CASH' WHERE Segment IS NULL", c0).ExecuteNonQueryAsync();
 
@@ -252,6 +253,9 @@ app.MapGet("/api/report/repeated-refs", async () =>
                t.Credit, t.Debit, t.Ledger_Balance, t.Value_Date, t.Transaction_Branch, t.Source_File
         FROM dbo.Bank_Transactions t
         JOIN dbo.Bank_Master m ON m.Bank_ID = t.Bank_ID
+        -- Deposit tax/interest entries never go into a generated file
+        WHERE LTRIM(ISNULL(t.Description,'')) NOT LIKE 'TAX RECOVERED%'
+          AND LTRIM(ISNULL(t.Description,'')) NOT LIKE 'INTEREST CREDIT%'
         ORDER BY t.Book_Date, t.Txn_ID", c);
     var raw = new List<(string? reference, string? description, object row)>();
     await using (var r = await cmd.ExecuteReaderAsync())
@@ -435,7 +439,8 @@ app.MapPost("/api/preview", async (HttpRequest http) =>
                             "ARHAM SHARE PRIVATE LIMITED-CBX Internet", "Outward Chq RTN Charges" }
                         .Any(x => desc.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
                 // Entries whose description starts with these
-                if (new[] { "FT-", "A2AINT01 -", "NEFT RETURN" }
+                // "TAX RECOVERED <a/c>" / "INTEREST CREDIT <a/c>": TDS and interest on a linked deposit account
+                if (new[] { "FT-", "A2AINT01 -", "NEFT RETURN", "TAX RECOVERED", "INTEREST CREDIT" }
                         .Any(x => desc.TrimStart().StartsWith(x, StringComparison.OrdinalIgnoreCase))) continue;
                 var key = string.Join("|", acctNo, t.BookDate, t.ReferenceNo?.Trim() ?? t.Description?.Trim(),
                                       t.Credit ?? 0, t.Debit ?? 0, t.LedgerBalance ?? 0);
